@@ -46,6 +46,8 @@ extern unsigned long maxLoopRuntime; // maximum runtime for one man loop
 
 // variables for shortterm ringbuffer
 extern unsigned long ringTime[iRingValueMax + 1]; // ring buffer for display last n values
+extern uint32_t ringSampleMs[iRingValueMax + 1];
+extern unsigned ringSamples;
 extern int ringValue[iRingValueMax + 1];
 extern int ringADC[iRingValueMax + 1];
 

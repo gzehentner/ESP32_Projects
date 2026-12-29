@@ -6,6 +6,7 @@
 //* *******************************************************************
 
 #include <Arduino.h>
+#include <esp_timer.h>
 #include <timeserver.h>
 #include <waterlevel_defines.h>
 #include <waterlevel.h>
@@ -40,6 +41,8 @@ float pegel = Level_ALL - 5; // waterlevel in cm
 /* definitions for shortterm ring buffer */
 /*=================================================================*/
 unsigned long ringTime[iRingValueMax + 1];
+uint32_t ringSampleMs[iRingValueMax + 1];
+unsigned ringSamples = 0;
 int ringValue[iRingValueMax + 1]; // ring buffer for display last 50 values
 int ringADC[iRingValueMax + 1];   // ring buffer for display last 50 adc values
 int wrRingPtr = 0;                // ring buffer write pointer
@@ -133,6 +136,8 @@ void Current2Waterlevel()
 
     // write time to ring buffer
     ringTime[wrRingPtr] = epochTime; // myEpochTime;
+    ringSampleMs[wrRingPtr] = uint32_t(esp_timer_get_time() / 1000);
+    if (ringSamples < iRingValueMax + 1) ++ringSamples;
 
     // write shortterm value to ring buffer
     ringValue[wrRingPtr] = round(myValueFilteredAct);

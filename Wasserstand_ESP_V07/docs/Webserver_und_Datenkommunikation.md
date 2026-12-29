@@ -17,7 +17,7 @@ erzeugt; es werden keine vollständigen Webseiten aus dem Dateisystem geladen.
 | Pfad | Funktion |
 | --- | --- |
 | `/` und `/0.htm` | Hauptseite mit Wasserstand, Alarm-, Pumpen- und Diagnosewerten |
-| `/graph.htm` | Diagramm der kurzfristig gespeicherten Wasserstände |
+| `/graph.htm` | Wasserstand und Schaltverlauf beider Pumpen |
 | `/filtered.htm` | Liste der gefilterten Wasserstands- und ADC-Werte |
 | `/json` | Aktuelle Werte im JSON-Format |
 | `/j.js` | JavaScript für die zyklische Aktualisierung der Hauptseite |
@@ -40,7 +40,28 @@ in Ringpuffern abgelegt. Ist der Puffer voll, werden die ältesten Werte
 Die Ringpuffer versorgen zwei Darstellungen:
 
 - `/filtered.htm` zeigt die gespeicherten Werte als Tabelle.
-- `/graph.htm` erzeugt daraus ein kurzfristiges Wasserstandsdiagramm.
+- `/graph.htm` zeigt bis zu 1000 Pegelwerte mit Warn- und Alarmschwelle.
+
+### Wasserstand und Pumpen
+
+Unter der Pegelkurve liegen zwei Spuren mit derselben Zeitachse. Gelb
+bedeutet Pumpe 1 EIN, Blau Pumpe 2 EIN. Grau bedeutet AUS. Eine leere
+Spur kennzeichnet einen Zeitraum ohne gespeicherten Zustand. Die Anzeige
+folgt den an GPIO32 und GPIO33 geschriebenen Befehlen nach Auswahl von
+Handbetrieb, Pumpentest oder Automatik. Eine Rückmeldung über Motorlauf
+oder Förderleistung gibt es nicht.
+
+Der ESP32 speichert den Anfangszustand und jeden Wechsel unabhängig vom
+Pegelfilter. Der separate Ringpuffer hält die letzten 256 Einträge im RAM.
+Ein Neustart löscht beide Verläufe. Bei noch fehlender Uhrzeit zeigt die
+Achse Sekunden relativ zum Abruf. Die Zeiten der Schaltwechsel basieren
+auf der seit dem Start verstrichenen Zeit.
+
+Mit der Maus oder durch Berühren lässt sich der letzte bekannte Wert am
+gewählten Zeitpunkt ablesen. Die Auswahl begrenzt den sichtbaren Zeitraum.
+**Verlauf aktualisieren** lädt neue Messpunkte und Schaltwechsel. Die
+aktuellen Schaltbefehle unter der Grafik aktualisieren sich unabhängig
+davon alle fünf Sekunden. Das Skript `/history.js` liefert der ESP32 selbst.
 
 Die Hauptseite ruft über JavaScript regelmäßig `/json` ab. Dadurch können sich
 die angezeigten Werte aktualisieren, ohne die gesamte Seite neu zu laden.

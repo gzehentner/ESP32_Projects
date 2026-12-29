@@ -19,6 +19,9 @@
 #include <timeserver.h>
 #include <waterlevel_defines.h>
 #include <waterlevel.h>
+#include <PumpHistory.h>
+#include <HistoryScript.h>
+#include <esp_timer.h>
 #include <EvaluateSensor.h>
 #include <MyLittleFSLib.h>
 #include <stdio.h>
@@ -91,7 +94,7 @@ int simError = 0;       //  sim one failed sendPost (ProjClient.cpp)
 int simTimeout = 0;     //  sim timeout of watchdog timer
 // int simVal_ALL = 0;
 
-int firstRun = 1;
+
 //int reloadDone = 1; // show if reload of handlePage is done
 
 int time_steps = 0;
@@ -146,7 +149,7 @@ void addTop(String &message)
   message += F("<header><h1>" TXT_BOARDNAME " - Board " TXT_BOARDID "</h1>");
   message += F("<nav>" 
                   "<a href=\"/\">[Home]</a> <a href=\"filtered.htm\">[Value History]</a>" 
-                  "<a href=\"graph.htm\">[Shorterm Graph]</a>" 
+                  "<a href=\"graph.htm\">[Pegel und Pumpen]</a>"
                   "<a href=\"update\">[OTA update]</a>" 
                   "</nav></header>"
                "<main>");
@@ -222,6 +225,12 @@ void handlePage()
                "von Georg Zehentner, Streiblweg 19, Teisendorf ablesen.<br> "
                " Bei Überschreiten des Höchststand muss eine Pumpe aktiviert werden</p>"
                "</article>");
+
+  message += F("<article class='pumps'><h2>Pumpenausg&auml;nge</h2>"
+               "<p>Pumpe 1 &middot; GPIO32 <strong id='led1'>---</strong></p>"
+               "<p>Pumpe 2 &middot; GPIO33 <strong id='led2'>---</strong></p>"
+               "<p id='pumpMode'>Warte auf Daten</p>"
+               "<small>Schaltbefehle ohne Laufr&uuml;ckmeldung</small></article>");
 
   message += F("<article>"
                "<h2>Rohdaten</h2><pre>");
@@ -416,6 +425,13 @@ void handlePage()
   message += F("<p class='off'><a href='c.php?toggle=5' target='i' onclick='reloadPage()'>nPost</a></p>\n");
   }
 
+#if isLiveSystem == 0
+  if (debugLevelSwitches) {
+    message += F("<form method='post' action='/wifi-pause'>"
+                 "<button type='submit'>WLAN f&uuml;r 60 s ausschalten</button>"
+                 "<p>Automatische Wiederverbindung. USB-Abbruch: wifi-on</p></form>");
+  }
+#endif
   message += F("<p class='on_red'><a href='c.php?CMD=reset_error_log' target='i' onclick='reloadPage()'>del errLog</a></p>\n");
   message += F("<p class='on_red'><a href='c.php?CMD=RESET' target='i' onclick='reloadPage()'>Reboot</a></p>\n");
 
@@ -647,177 +663,63 @@ void handleListFiltered()
 void handleGraph()
 //*********************************************************************************
 {
-  String graphXValues = "";     // values for graph (displayed)
-  graphXValues.reserve(13000);
-
-  String graphYValues = "";
-  graphYValues.reserve(4000);
-
-  String formattedTimeL= "";
-  String formattedDateL= "";
-
-  int noValues = 0;
-  int iPoint = iRingValueMax;
-
-  // prepare values for graph
-  graphXValues  = "const xValues = [";
-  graphYValues  = "const yValues = [";
-
-
-  // read out ringbuffer and create the vector to display as graph
-  for ( rdRingPtr = wrRingPtr+1; rdRingPtr != wrRingPtr; ){
-    
-    // if there is a valid time set (time="" means there is no value written since last startup)
-    if (ringTime[rdRingPtr] != 0) {
-      if (iPoint <= maxPoints) {
-        // fill X values time
-        graphXValues += "\"";
-        formatDateAndTime(formattedTimeL, formattedDateL, ringTime[rdRingPtr]);
-        graphXValues += formattedTimeL;
-
-        graphXValues += "\", ";
-        // take value and place it to the string for graph
-        graphYValues += ringValue[rdRingPtr];
-        graphYValues += ", ";
-        noValues ++;
-      }
-    }
-    if (rdRingPtr<iRingValueMax) {
-      rdRingPtr++;
-    } else {
-      rdRingPtr = 0;
-    }
-    iPoint--;  
-    }
-  
-    // enclose the generated strings with necessary brakets
-    firstRun = 0;
-    graphXValues += "];";
-    graphYValues += "];";
-
-    Serial.print("graphXValues: "); 
-    Serial.println(graphXValues.length());
-    Serial.print("graphYValues: "); 
-    Serial.println(graphYValues.length());
-
-
+  // Negative offsets from one snapshot keep both traces aligned across NTP updates.
+  const uint64_t now = esp_timer_get_time() / 1000;
+  const unsigned n = min(ringSamples, unsigned(maxPoints));
+  const unsigned slots = iRingValueMax + 1;
+  const unsigned oldest = (wrRingPtr + slots - n) % slots;
   String message;
-  message.reserve(20000);
+  if (!message.reserve(4500 + 17 * n + 21 * pumpHistory.size())) {
+    server.send(503, "text/plain", "Zu wenig Speicher fuer das Diagramm");
+    return;
+  }
   addTop(message);
-
-
-  message += F("<article>"
-               "<h2>Wasserstand Zehentner Teisendorf</h2>" 
-               "<p>Line Graph -- Shortterm values<br> </p> "); 
-
-  message += "<br>filterCnt= ";
-  message += filterCnt;
-
-  // print when a new value arrives
-  message += F("<br><br>  Zeit: ");
-  message += formattedTime;
-  message += F("   Wasserstand aktuell: ");
-  message += myValueFilteredAct;
-  message += "</article>";
-
-  message += "<script"
-               " src=\"https://cdnjs.cloudflare.com/ajax/libs/Chart.js/2.9.4/Chart.js\">"
-               "</script>";
-  
-  message += "<body><canvas id=\"Shortterm_chart\" style=\"width:100%;max-width:700px\"></canvas>";
-  
-  message += "<script>";
-  message += graphXValues; 
-  message += graphYValues; 
-
-  message += "const graphYlevelWarn = [];";
-  message += "generateWarnData(\"";
+  message += F("<section id='history'><h2>Wasserstand und Pumpen</h2>"
+               "<div class='controls'><label>Zeitraum <select id='range'>"
+               "<option value='0'>Gesamter Verlauf</option><option value='300'>5 Minuten</option>"
+               "<option value='1800'>30 Minuten</option><option value='3600'>1 Stunde</option>"
+               "</select></label><button onclick='location.reload()'>Verlauf aktualisieren</button></div>"
+               "<canvas id='plot' aria-label='Pegel in cm und Schaltzeiten beider Pumpen'></canvas>"
+               "<div id='reading'></div><div class='pumps'><b>Aktuelle Schaltbefehle</b>"
+               "<p>Pumpe 1 &middot; GPIO32 <strong id='led1'>---</strong></p>"
+               "<p>Pumpe 2 &middot; GPIO33 <strong id='led2'>---</strong></p>"
+               "<p id='pumpMode'>Warte auf Daten</p></div>"
+               "<small>Farbe = EIN &middot; Grau = AUS &middot; Leer = keine Daten. "
+               "Schaltbefehle ohne Laufr&uuml;ckmeldung.</small></section>"
+               "<script>const levels=[");
+  for (unsigned i = 0; i < n; ++i) {
+    const unsigned pos = (oldest + i) % slots;
+    message += "[-";
+    message += uint32_t(now) - ringSampleMs[pos];
+    message += ',';
+    message += ringValue[pos];
+    message += "],";
+  }
+  message += F("],switches=[");
+  for (unsigned i = 0; i < pumpHistory.size(); ++i) {
+    message += "[-";
+    message += String((unsigned long long)(now - pumpHistory.timeAt(i)));
+    message += ',';
+    message += int(pumpHistory.state(i));
+    message += "],";
+  }
+  message += F("],includeStartup=");
+  message += n < maxPoints ? "true" : "false";
+  message += F(",warn=");
   message += Level_AH;
-  message += "\",0,";
-  message += noValues;
-  message +=",1);";
-
-  message += "const graphYlevelErro = [];";
-  message += "generateErroData(\"";
+  message += F(",alarmLimit=");
   message += Level_AHH;
-  message += "\",0,";
-  message += noValues;
-  message +=",1);";
-  
-
-  message +=  "new Chart(\"Shortterm_chart\", {";
-  message +=  " type: \"line\",";
-  message +=  " data: {";
-  message +=  "   labels: xValues,";
-  message +=  "   datasets: [{";
-  message +=  "     fill: false,";
-  message +=  "     lineTension: 1,";
-  message +=  "     pointRadius: 1,";
-  message +=  "     backgroundColor: \"rgba(0,0,255,1.0)\",";
-  message +=  "     borderColor: \"rgba(0,0,255,0.5)\",";
-  message +=  "     label: \"Wasserstand [cm]\",";
-  message +=  "     data: yValues";
-  message +=  "     },{";
-  message +=  "     fill: false,";
-  message +=  "     lineTension: 0,";
-  message +=  "     pointRadius: 0,";
-  message +=  "     backgroundColor: \"rgba(0,255,0,0)\",";
-  message +=  "     borderColor: \"rgba(0,255,0,0.3)\",";
-  message +=  "     label: \"Warnschwelle: ";
-  message +=  Level_AH;
-  message +=  " cm\",";
-  message +=  "     data: graphYlevelWarn";
-  message +=  "     },{";
-  message +=  "     fill: false,";
-  message +=  "     lineTension: 0,";
-  message +=  "     pointRadius: 0,";
-  message +=  "     backgroundColor: \"rgba(255,0,0,0)\",";
-  message +=  "     borderColor: \"rgba(255,0,0,0.3)\",";
-  message +=  "     label: \"Alarmschwelle: ";
-  message +=  Level_AHH;
-  message +=  " cm\",";
-  message +=  "     data: graphYlevelErro";
-  message +=  "   }]";
-  message +=  " },";
-  message +=  " options: {";
-  message +=  "   title: {";
-  message +=  "   display: false,";
-  message +=  "   text: \"Wasserstand in cm\"";
-  message +=  "   },";
-  message +=  "   legend: {display: true, text: \"Wasserstand \"},";
-  message +=  "   scales: {";
-  message +=  "     yAxes: [{ticks: {min: 100, max:200}}]";
-  message +=  "   }";
-  message +=  " }";
-  message +=  " });";
-  message +=  " function generateWarnData(value, i1, i2, step = 1) {";
-  message +=  "     for (let x = i1; x <= i2; x += step) {";
-  message +=  "       ;";
-  message +=  "       graphYlevelWarn.push(eval(value));";
-  message +=  "     }";
-  message +=  "   }";
-  message +=  " function generateErroData(value, i1, i2, step = 1) {";
-  message +=  "     for (let x = i1; x <= i2; x += step) {";
-  message +=  "       ;";
-  message +=  "       graphYlevelErro.push(eval(value));";
-  message +=  "     }";
-  message +=  "   }";
-  message +=  "</script></body>";
-            
-  addBottom(message);
-
-  Serial.print("message: "); 
-  Serial.println(message.length());
-
-  server.send(200, "text/html", message);
-
-
-  graphXValues = "";                     // erase all values
-  graphYValues = "";
-    
+  message += F(",snapshot=");
+  message += (unsigned long)time(nullptr);
+  message += F(";</script><script src='/history.js'></script>");
+  addBottom(message); // addBottom sends the complete page.
 }
 
-//*********************************************************************************
+void handleHistoryScript()
+{
+  server.send_P(200, "application/javascript", historyScript);
+}
+
 void handleCss()
 //*********************************************************************************
 {
@@ -834,7 +736,19 @@ void handleCss()
               "a{text-decoration:none;color:black;text-align:center}"
               "main{text-align:center}"
               "article{vertical-align:top;display:inline-block;margin:0.2em;padding:0.1em;border-style:solid;border-color:#C0C0C0;background-color:#E5E5E5;width:20em;text-align:left}" // if you don't like the floating effect (vor portrait mode on smartphones!) - remove display:inline-block
+              "#history{max-width:980px;margin:1em auto;background:white;color:#1c3143}"
+              "#history .controls{display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5em}"
+              "#history button,#history select{padding:.45em;border:1px solid #94a8b7;border-radius:4px;background:white}"
+              "#plot{width:100%;height:380px;display:block;touch-action:pan-y}"
+              "#reading{background:#edf4f9;padding:.7em;font-variant-numeric:tabular-nums}"
+              "#history .pumps{max-width:330px;margin:1em auto;text-align:left}"
               "article h2{margin-top:0;padding-bottom:1px}"
+              ".pumps p,.pumps small{margin:0.65em;display:block}"
+              ".pumps strong{float:right;width:5em}"
+              ".pumps strong:before{content:'';display:inline-block;width:.85em;height:.85em;border:1px solid #555;border-radius:50%;margin-right:.5em}"
+              ".pumps strong[data-on='0']:before{background:#444}"
+              "#led1[data-on='1']:before{background:#ffcf00}"
+              "#led2[data-on='1']:before{background:#1688ff}"
               "section {margin-bottom:0.2em;clear:both;}"
               "table{border-collapse:separate;border-spacing:0 0.2em}"
               "th, td{background-color:#C0C0C0}"
@@ -864,6 +778,15 @@ void handleJson()
   String message = "";
   message = (F("{\"ss\":")); // Start of JSON and the first object "ss":
   message += millis() / 1000;
+  const PumpOutputs &out = lastPumpOutputs();
+  message += F(",\"pump1\":");
+  message += out.pump1 ? "1" : "0";
+  message += F(",\"pump2\":");
+  message += out.pump2 ? "1" : "0";
+  message += F(",\"mode\":\"");
+  message += out.mode;
+  message += F("\",\"alarm\":");
+  message += alarmState;
   message += (F(",\"val_AHH\":"));
   message += digitalRead(GPin_AHH);
   message += (F(",\"val_AH\":"));
@@ -885,11 +808,23 @@ void handleJs()
   /* =======================================*/
   String message;
   message += F("const url ='json';\n"
+               "function showPumps(data){\n"
+               " const mode=document.getElementById('pumpMode'); if(!mode)return;\n"
+               " for(const n of [1,2]){\n"
+               "  const led=document.getElementById('led'+n), on=data?.['pump'+n];\n"
+               "  led.dataset.on=on===1?'1':on===0?'0':'';\n"
+               "  led.textContent=on===1?'EIN':on===0?'AUS':'---';\n"
+               " }\n"
+               " mode.textContent=data?data.mode+' | Alarmstufe '+data.alarm:'Keine aktuellen Daten';\n"
+               "}\n"
                "function renew(){\n"
+               " const controller=new AbortController();\n"
+               " const timeout=setTimeout(()=>controller.abort(),4000);\n"
                " document.getElementById('sec').style.color = 'blue'\n" // if the timer starts the request, the second gets blue
-               " fetch(url)\n"                                          // Call the fetch function passing the url of the API as a parameter
-               " .then(response => {return response.json();})\n"
+               " fetch(url,{cache:'no-store',signal:controller.signal})\n"
+               " .then(response => {if(!response.ok)throw Error();return response.json();})\n"
                " .then(jo => {\n"
+               "   showPumps(jo);\n"
                "   document.getElementById('sec').innerHTML = Math.floor(jo['ss'] % 60);\n" // example how to change a value in the HTML page
                "   for (var i in jo)\n"
                "    {if (document.getElementById(i)) document.getElementById(i).innerHTML = jo[i];}\n" // as long as the JSON name fits to the HTML id, the value will be replaced
@@ -902,8 +837,9 @@ void handleJs()
                "   document.getElementById('sec').style.color = 'dimgray';\n" // if everything was ok, the second will be gray again.
                " })\n"
                " .catch(function() {\n" // this is where you run code if the server returns any errors
+               "  showPumps(null);\n"
                "  document.getElementById('sec').style.color = 'red';\n"
-               " });\n"
+               " }).finally(()=>clearTimeout(timeout));\n"
                "}\n"
                "document.addEventListener('DOMContentLoaded', renew, setInterval(renew, ");
   message += ajaxIntervall * 1000;

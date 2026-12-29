@@ -2,7 +2,9 @@
 
 Stand 29.12.2026 · Statische Prüfung des vorliegenden Arbeitsstands
 
-**Die lokale Pumpensteuerung erreicht bei einem Start ohne WLAN ihre Hauptschleife nicht.** Das ist der wichtigste Befund für den unbeaufsichtigten Betrieb. Bei Stromwiederkehr kann der Router später verfügbar sein als die Steuerung. Bleibt die Verbindung aus, wiederholt sich der Neustart. Das Risiko betrifft die untersuchte Firmware. Eine unabhängige Schutzschaltung ist nicht bewertet.
+> **Nachtrag zu Z01 und Q03.** Die folgenden Befunde und Zeilennummern beschreiben den ursprünglichen Prüfstand des Codes. Die Firmware startet den WLAN-Aufbau inzwischen nach der ersten Pumpenausgabe und verwendet einen Hostnamen ohne festen Kopierpuffer. Der [Betriebsablauf](../Systembetrieb_und_Diagnose.md#wlan-verbindung) ist aktualisiert. Der Anlagentest steht aus.
+
+**Die lokale Pumpensteuerung erreicht bei einem Start ohne WLAN ihre Hauptschleife nicht.** Das ist der wichtigste Befund für den unbeaufsichtigten Betrieb. Bei Stromwiederkehr kann der Router später verfügbar sein als die Steuerung. Bleibt die Verbindung aus, wiederholt sich der Neustart. Laut [Anlagenbetreiber](../Systembetrieb_und_Diagnose.md#ausfall-und-wiederanlauf) gibt es keine unabhängige Rückfallebene für die automatische Pumpensteuerung.
 
 ## Gemeinsame Risikobewertung
 

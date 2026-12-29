@@ -4,7 +4,7 @@ Statische Prüfung der ESP32-Pfade. Alle CPP-Dateien liegen in `src/`, die Heade
 
 | ID | Priorität | Kategorie | Sicherheit |
 |---|---|---|---|
-| Z01 | P0 | Nachgewiesener logischer Fehler | Hoch für den Programmablauf, externe Schutzschaltung unbekannt |
+| Z01 | P0 | Nachgewiesener logischer Fehler | Hoch für den Programmablauf, keine unabhängige Rückfallebene laut Betreiber |
 | Z02 | P1 | Designschwäche | Hoch für die Blockade, konkrete Zeitfolgen offen |
 | Z03 | P1 | Nachgewiesener logischer Fehler | Hoch bei funktionsfähigem LittleFS |
 | Z04 | P1 | Nachgewiesener Programmierfehler | Hoch für den Grenzübertritt, Folge offen |
@@ -15,6 +15,8 @@ Statische Prüfung der ESP32-Pfade. Alle CPP-Dateien liegen in `src/`, die Heade
 | Z09 | P2 | Designschwäche | Hoch für das Wachstum, mittel für Speicherprobleme |
 
 ## Z01 · Ohne WLAN bleibt der lokale Regelbetrieb nach Neustart aus
+
+> **Stand nach Umsetzung von Variante C.** Die Startschleife und die Wartezeiten in der WLAN-Wiederverbindung aus Z02 sind entfernt. Die Zeitsteuerung in `include/WifiSchedule.h` ist mit `test/test_wifi_schedule.cpp` am Host geprüft. T01 am Prüfstand bleibt offen. Die folgenden Belege beziehen sich auf die ursprüngliche Firmware.
 
 **Beleg.** `Wasserstand_V7.cpp:461,509–517,553,728–729` (`setup`), `myWiFiLib.cpp:15–46` (`connectWifi`).
 

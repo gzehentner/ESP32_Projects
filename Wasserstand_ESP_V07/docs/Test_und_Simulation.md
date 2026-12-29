@@ -6,6 +6,18 @@ Der Simulationsbetrieb erlaubt die Prüfung von Alarmierung, Weboberfläche,
 Pumpensteuerung und Fehlerbehandlung, ohne den realen Wasserstand verändern zu
 müssen. Die Bedienung erfolgt im Diagnosebereich der lokalen Weboberfläche.
 
+## Versand im Entwicklungsprofil
+
+Im Profil `esp32devkitC_dev` sind E-Mail und WhatsApp beim Kompilieren
+ausgeschlossen. Auch der Schalter für die Test-/Livekennzeichnung kann
+den Versand dort nicht aktivieren. Der serielle Monitor meldet beim Start
+`DEV: Email and WhatsApp disabled`.
+
+Der Messdatenversand ist nach jedem Start ausgeschaltet. Wird er über die
+Weboberfläche aktiviert, verwendet das Dev-Profil `/Wasserstand/dev/data_sql.php`
+für die Tabelle `WasserstandAllDevelop`. Das Live-Profil verwendet
+`/Wasserstand/live/data_sql.php` für `WasserstandAllLive`.
+
 ## Simulation der Pegelschalter
 
 Im Simulationsmodus werden die Anschlüsse der Pegelschalter zeitweise als
@@ -33,6 +45,145 @@ Alarmzustandsberechnung und Pumpenlogik.
 Der tägliche Pumpentest besitzt zusätzlich eine optionale Compile-Time-
 Debugkonfiguration, mit der sich die Zeitabläufe für Entwicklung und Prüfung
 verkürzen lassen.
+
+## Z01 · Start ohne WLAN und Wiederverbindung
+
+Der eigenständige Hosttest benötigt einen C++11-Compiler. In PowerShell
+aus dem Projektverzeichnis bei vorhandenem PlatformIO-Ordner `.pio` ausführen.
+
+```powershell
+g++ -std=c++11 -Wall -Wextra -Iinclude test/test_wifi_schedule.cpp -o .pio/z01-test.exe
+if ($LASTEXITCODE -eq 0) { & .\.pio\z01-test.exe }
+```
+
+Exitcode 0 bestätigt die geprüften Zustandswechsel einschließlich
+Millisekundenüberlauf. Der Test simuliert die Rückmeldung des WLAN-Treibers.
+Er prüft weder die Funkverbindung noch die reale Schaltwirkung.
+
+### Verfügbare Teststeuerung mit offenen Eingängen
+
+Für den WLAN-Test genügt die separate Steuerung mit offenem Analogeingang
+und offenen Relaiskontakten. Die Pumpenausgänge müssen dabei von realen
+Pumpen getrennt bleiben. Ein offener Analogeingang liefert keinen definierten
+Pegel. Die Kontaktpins sind als `INPUT_PULLUP` konfiguriert. Weder ein
+bestimmter Alarm noch ein bestimmter Pumpenbefehl ist das Prüfkriterium.
+
+1. Dev-Profil und seriellen Monitor mit 115200 Baud verwenden. Nur den
+   Testaufbau vom konfigurierten WLAN trennen. Den Anlagenrouter weiter
+   betreiben. Für den Verbindungstest ein isoliertes Testnetz ohne
+   Internetzugang vorsehen, damit keine echten Alarmmeldungen hinausgehen.
+2. Kalt starten und mindestens 90 Sekunden beobachten. Einmal
+   `WiFi unavailable at startup`, fortlaufende Ausgaben zur fehlenden
+   Zeitsynchronisation und keine wiederholte Bootmeldung erwarten.
+3. Das konfigurierte Test-WLAN verfügbar machen. Nach dem nächsten
+   Verbindungsversuch auf `WiFi connected, IP:` und `WiFi reconnected`
+   achten. Lokale Statusseite über die ausgegebene IP öffnen. Ohne
+   Zeitserver darf die Uhr unsynchronisiert bleiben.
+4. Nur das Test-WLAN erneut trennen und zurückbringen. Jeweils eine
+   Verlust- und Rückkehrmeldung sowie fortlaufende Betriebszeit prüfen.
+
+### Pumpenbefehle am PC beobachten
+
+Auf der Startseite zeigen beide Profile die zuletzt geschriebenen Befehle
+unter **Pumpenausgänge** an. Gelb steht für Pumpe 1 (GPIO32), Blau für
+Pumpe 2 (GPIO33). Dunkel bedeutet AUS. Die Anzeige nennt auch die aktive
+Betriebsart und Alarmstufe. Sie aktualisiert sich alle fünf Sekunden.
+Fehlt die Antwort, erscheinen nach dem Abruf-Timeout Striche statt der
+letzten Werte. Kurze Schaltvorgänge können zwischen zwei Abrufen liegen.
+
+Im Dev-Profil zeigt der serielle Monitor an COM4 mit 115200 Baud auch
+ohne WLAN Änderungen der Befehle, Betriebsart, Simulation, Alarmstufe,
+des gefilterten Pegels oder WLAN-Status an. Beispiel einer Ausgabe
+
+```text
+[Pumpen] 00:01:23 | 190 cm | Alarm 5 | P1 EIN | P2 EIN | Automatik (Simulation) | WLAN OFFLINE
+```
+
+Die Zeit zählt ab Start. Für die Teststeuerung ohne bestückte LEDs
+die folgenden LED-Angaben anhand von P1 und P2 im seriellen Monitor
+prüfen. Für den Offlineversuch den Monitor bereits vor dem Einschalten
+der Simulation öffnen, da das Öffnen des Ports einen Reset auslösen kann.
+Beide Anzeigen zeigen Befehle, keine elektrische Rückmeldung.
+
+### WLAN der Teststeuerung für 60 Sekunden abschalten
+
+Nur im Dev-Profil bei aktivem **Debug** erscheint im Abschnitt Simulation
+die Schaltfläche **WLAN für 60 s ausschalten**. Falls sie nach dem
+Einschalten von Debug fehlt, die Seite neu laden. Der Router und andere
+Geräte bleiben in Betrieb. Der POST-Aufruf `/wifi-pause` wird bei
+inaktiver Simulation oder bereits angeforderter Pause abgewiesen.
+
+Etwa eine halbe Sekunde nach dem Klick schaltet die Steuerung ihr Funkmodul
+aus. Während der Pause laufen Messung, Simulation und Pumpenautomatik weiter.
+Die Weboberfläche ist vorübergehend unerreichbar. Über USB kann man die
+Schaltbefehle verfolgen und mit `wifi-on` die Pause vorzeitig beenden.
+Der Befehl wird mit Zeilenende oder nach 150 ms Eingabepause ausgewertet.
+Bei manueller Eingabe den gesamten Befehl auf einmal senden.
+
+Nach 60 Sekunden startet der erste Verbindungsversuch. Ist der Zugangspunkt
+weiterhin unerreichbar, folgen Versuche im Abstand von 30 Sekunden. Nach
+erfolgreicher Anmeldung die Statusseite gegebenenfalls neu laden. Bei
+geänderter IP-Adresse die serielle Ausgabe beachten. Die Pause wird nicht
+gespeichert und endet bei einem Reset.
+
+Dieser Test prüft die lokale Steuerung bei ausgeschaltetem Funkmodul und
+den Wiederaufbau der Dienste. Ein Kaltstart ohne Zugangspunkt und ein
+unvorhergesehener Verbindungsabbruch bleiben eigene Testfälle.
+
+### Pumpenautomatik bei WLAN-Verlust im Simulationsbetrieb
+
+Auf derselben Teststeuerung können die offenen Relaisanschlüsse als
+Ausgänge verwendet werden. Keine externen Signalquellen anschließen.
+Die Simulation wirkt auf GPIO32 und GPIO33. Die gelbe und blaue LED
+zeigen gemäß [Pinbelegung](Pinbelegung.md) die beiden Ausgangsbefehle an.
+Sie belegen keine Förderleistung.
+
+1. Über das isolierte Test-WLAN die Weboberfläche öffnen. Handbetrieb
+   ausschalten, keinen Tageslauf abwarten oder auslösen. **Debug**
+   einschalten und die Anzeige neu laden. AHHH, AHH, AH und AL inaktiv
+   einstellen. Mindestens einen vollständigen frischen Filterblock abwarten.
+   Erst bei Stufe 3 und beiden LEDs aus fortfahren.
+2. AH aktivieren. Bei Stufe 4 bleiben beide LEDs aus. Anschließend AHH
+   aktivieren und AHHH inaktiv lassen. Bei Stufe 5 leuchtet zunächst eine
+   LED. Die Pumpenzuordnung bestimmt die Farbe.
+3. Sobald die erste Pumpe per USB als EIN gemeldet wird, **WLAN für 60 s
+   ausschalten** anklicken. Die serielle Meldung `DEV: WiFi OFF` abwarten. Im Dev-Profil
+   muss die zweite LED bei anhaltender Stufe 5 auch offline hinzukommen.
+   Die Timergrenze beträgt 11 Sekunden ab dem letzten Rücksetzen bei
+   ausgeschalteter A. Die erste LED kann wegen Versandverzögerungen
+   später aufleuchten. Nur wenn das WLAN vor der zweiten LED ausfällt,
+   belegt der Versuch die Zuschaltung im Offlinebetrieb.
+4. Die automatische Wiederverbindung abwarten und prüfen, dass Debug und beide Befehle erhalten
+   sind. AHH deaktivieren. Bei Stufe 4 bleiben beide an. AH deaktivieren.
+   Sobald auch der gefilterte Pegel Stufe 3 erreicht, gehen beide aus.
+5. Optional bei frischem Normalzustand zuerst AHHH, dann AH und AHH
+   aktivieren. Der simulierte Analogwert steigt auf 200 cm. Bei Stufe 6
+   werden beide Pumpen ohne den Zuschalt-Timer angefordert. Danach die
+   drei Signale zurücknehmen und die Rückkehr auf Stufe 3 beobachten.
+
+Die Simulation bleibt bei WLAN-Verlust aktiv. Ohne WLAN lassen sich die
+Webschalter nicht ändern. Ein Neustart setzt Debug zurück. Deshalb prüft
+dieser Ablauf den laufenden Betrieb und ersetzt keinen Offline-Kaltstart
+mit definierten Eingangssignalen. Verzögerungen beim Versand über ein WLAN
+ohne Internet getrennt protokollieren (Z02).
+
+### Zusätzlicher Test mit definierten Pegeln
+
+Für den getrennten Prüfstand mit nachgebildeten Eingängen und erfassten
+Ausgangsbefehlen ist folgender Ablauf vorgesehen. Die Anlage benötigt
+währenddessen eine unabhängige Absicherung.
+
+1. Ohne Zugangspunkt starten. Bei aktivem AH und AHH die erste automatische
+   Pumpenanforderung und ihre Latenz ab Start erfassen. Im Automatikbetrieb
+   bei Stufe 5 muss zunächst die zugeordnete Hauptpumpe angefordert werden.
+2. Mindestens 90 Sekunden offline bleiben. Zwischen Stufe 5 und 3 wechseln
+   und beide Ausgänge verfolgen. Keine Neustartschleife und nur ein
+   WLAN-Ausfalleintrag im verfügbaren Dateisystem erwarten.
+3. Zugangspunkt freigeben. IP-Adresse, Weboberfläche, mDNS und bei
+   verfügbarem Zeitserver die Uhrzeit ohne manuellen Reset prüfen.
+4. Verbindung erneut unterbrechen und wiederherstellen. Schaltverhalten,
+   Laufzeitspitzen und je einen Verlust- und Rückkehreintrag prüfen.
+   Eine bestehende WLAN-Verbindung ohne Internet getrennt unter Z02 testen.
 
 ## Sicherheits- und Betriebshinweise
 

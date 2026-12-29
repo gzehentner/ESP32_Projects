@@ -106,6 +106,7 @@ known issues: OTA download not possible "not enouth space"
 
 #include <waterlevel.h>
 #include <myWiFiLib.h>
+#include <WifiSchedule.h>
 
 #include <ESP_Mail_Client.h>
 #include <WiFi.h>
@@ -415,6 +416,109 @@ int triggerCheckPump;
  *****************************************************************************************************************
  *****************************************************************************************************************/
 
+static bool fsOK = false;
+static bool networkStarted = false;
+static WifiSchedule schedule;
+
+static bool wifiReady()
+{
+  return networkStarted && WiFi.status() == WL_CONNECTED;
+}
+
+static void logWifi(const char *message)
+{
+  Serial.println(message);
+  if (!fsOK) return;
+  time_t now = time(nullptr);
+  if (now < 1577836800) {
+    appendErrorFile(message, "Time not synced", String(millis() / 1000) + " s since boot");
+  } else {
+    getEpochTime(epochTime);
+    formatDateAndTime(formattedTime, currentDate, epochTime);
+    appendErrorFile(message, currentDate, formattedTime);
+  }
+}
+
+// Called after the pump outputs have been written, including on the first pass.
+static void serviceWifi()
+{
+  static bool mdnsStarted = false;
+  using Action = WifiSchedule::Action;
+  const Action action = schedule.poll(millis(), WiFi.status() == WL_CONNECTED);
+  switch (action) {
+    case Action::Start:
+      connectWifi();
+      break;
+    case Action::Offline:
+      logWifi("WiFi unavailable at startup");
+      break;
+    case Action::Lost:
+      networkStarted = false;
+      server.stop();
+      if (mdnsStarted) MDNS.end();
+      mdnsStarted = false;
+#if isLiveSystem == 0
+      if (schedule.paused()) {
+        if (WiFi.mode(WIFI_OFF)) {
+          logWifi("DEV: WiFi OFF for 60 s (USB: wifi-on)");
+        } else {
+          logWifi("DEV: WiFi stop failed, resuming");
+          schedule.resume();
+        }
+        break;
+      }
+#endif
+      logWifi("WiFi disconnected");
+      // Retry immediately after loss, then at 30 s intervals.
+      connectWifi();
+      break;
+    case Action::Retry:
+      connectWifi();
+      break;
+    case Action::Online:
+    case Action::Restored:
+      configTzTime(MY_TZ, MY_NTP_SERVER);
+      mdnsStarted = MDNS.begin("esp32");
+      if (!mdnsStarted) Serial.println("mDNS start failed");
+      server.begin();
+      networkStarted = true;
+      Serial.print("WiFi connected, IP: ");
+      Serial.println(WiFi.localIP());
+      if (action == Action::Restored) logWifi("WiFi reconnected");
+      break;
+    case Action::None:
+      break;
+  }
+}
+
+#if isLiveSystem == 0
+static void reportPumpChanges()
+{
+  static PumpOutputs previous = {false, false, nullptr};
+  static int lastAlarm = -1, lastLevel = -1, lastSimulation = -1;
+  static bool lastOnline = false;
+  const PumpOutputs &out = lastPumpOutputs();
+  const bool online = wifiReady();
+  const int level = valueStable ? myValueFilteredAct : -1;
+  if (out.pump1 == previous.pump1 && out.pump2 == previous.pump2 &&
+      out.mode == previous.mode && lastAlarm == alarmState && lastLevel == level &&
+      lastOnline == online && lastSimulation == debugLevelSwitches) return;
+
+  const unsigned long seconds = millis() / 1000;
+  Serial.printf("[Pumpen] %02lu:%02lu:%02lu | ", seconds / 3600, seconds / 60 % 60, seconds % 60);
+  if (valueStable) Serial.printf("%d cm", level);
+  else Serial.print("Pegel offen");
+  Serial.printf(" | Alarm %d | P1 %s | P2 %s | %s%s | WLAN %s\n",
+                alarmState, out.pump1 ? "EIN" : "AUS", out.pump2 ? "EIN" : "AUS",
+                out.mode, debugLevelSwitches ? " (Simulation)" : "", online ? "OK" : "OFFLINE");
+  previous = out;
+  lastAlarm = alarmState;
+  lastLevel = level;
+  lastOnline = online;
+  lastSimulation = debugLevelSwitches;
+}
+#endif
+
 void setup(void)
 {
 
@@ -457,26 +561,9 @@ void setup(void)
     Serial.println(resetReason);
   }
 
-  /*=================  Connect to WIFI */
-  connectWifi();
-  
-#if BOARDTYPE == ESP32
-
-  if (MDNS.begin("esp32"))
-  {
-    Serial.println("MDNS responder started");
-  }
-#else
-
-  if (MDNS.begin("esp8266"))
-  {
-    Serial.println(F("MDNS responder started"));
-  }
-#endif
-  /*=================================================================*/
   /*====================   Prepare SendMail */
 
-  MailClient.networkReconnect(true);
+  MailClient.networkReconnect(false);
   smtp.debug(0);
 
   smtp.callback(smtpCallback);
@@ -489,18 +576,8 @@ void setup(void)
   config.login.user_domain = F("127.0.0.1");
 
   /*=================================================================*/
-  /*====================   Prepare connection to timeserver */
-
-#if BOARDTYPE == ESP32
-  // ESP32
-  configTime(0, 0, MY_NTP_SERVER); // 0, 0 because we will use TZ in the next line
-  setenv("TZ", MY_TZ, 1);          // Set environment variable with your time zone
+  setenv("TZ", MY_TZ, 1);
   tzset();
-#else
-  // ESP8266
-  configTime(MY_TZ, MY_NTP_SERVER); // --> for the ESP8266 only
-#endif
-
   /*=================================================================*/
   /* Prepare WaterLevel Application */
 
@@ -528,12 +605,22 @@ void setup(void)
   server.on("/", handlePage);           // send root page
   server.on("/0.htm", handlePage);      // a request can reuse another handler
   server.on("/graph.htm", handleGraph); // display a chart with shortterm values
+  server.on("/history.js", handleHistoryScript);
   server.on("/filtered.htm", handleListFiltered);
 
   server.on("/f.css", handleCss);     // a stylesheet
   server.on("/j.js", handleJs);       // javscript based on fetch API to update the page
   server.on("/json", handleJson);     // send data in JSON format
   server.on("/c.php", handleCommand); // process commands
+#if isLiveSystem == 0
+  server.on("/wifi-pause", HTTP_POST, []() {
+    if (!debugLevelSwitches || !wifiReady() || !schedule.requestPause(millis())) {
+      server.send(409, "text/plain", "Simulation und aktive WLAN-Verbindung erforderlich");
+      return;
+    }
+    server.send(204, "text/plain", "");
+  });
+#endif
 
   server.onNotFound(handleNotFound); // show a typical HTTP Error 404 page
 
@@ -545,8 +632,6 @@ void setup(void)
             { server.send(200, "text/plain", "Hi! This is ElegantOTA Demo."); });
 
   ElegantOTA.begin(&server); // Start ElegantOTA
-  server.begin();            // start the webserver
-  Serial.println(F("HTTP server started"));
   /*=====================   end fo prepare webserver  ===============*/
 
   /*=================================================================*/
@@ -554,6 +639,9 @@ void setup(void)
 
   Serial.print("is_life_system: ");
   Serial.println(isLiveSystem);
+#if isLiveSystem == 0
+  Serial.println(F("DEV: Email and WhatsApp disabled"));
+#endif
 
 #if MyUSE_ADC == ADS1115_ADC
   /*==================================================================*/
@@ -616,7 +704,7 @@ void setup(void)
 
   //==========================================
   // prepare logfile
-  bool fsOK = false;
+
 
   Serial.println("Mount LittleFS");
 
@@ -827,7 +915,7 @@ void loop(void)
   /* WebClient */
 
   seconds_since_startup = millis() / 1000;
-  if ((clientIntervall > 0 && (seconds_since_startup - clientPreviousSs) >= clientIntervall)) // || (printOnChangeActive==1))
+  if (wifiReady() && (clientIntervall > 0 && (seconds_since_startup - clientPreviousSs) >= clientIntervall)) // || (printOnChangeActive==1))
   {
     // sendPostToAskSensors(); // subscription cancelled
 
@@ -843,7 +931,7 @@ void loop(void)
     }
     clientPreviousSs = seconds_since_startup;
   }
-  server.handleClient();
+  if (wifiReady()) server.handleClient();
   ElegantOTA.loop();
 
   // **************************************************************************************************
@@ -859,6 +947,7 @@ void loop(void)
   SetAlarmState_from_level();
   calculateWorstCaseAlarmState();
 
+#if isLiveSystem == 1
   prepareSendMail();
 
   // **************************************************************************************************
@@ -866,7 +955,7 @@ void loop(void)
   /* Send Email reusing session   */
   // **************************************************************************************************
 
-  if (executeSendMail)
+  if (executeSendMail && wifiReady())
   {
     SMTP_Message message;
 
@@ -938,6 +1027,7 @@ void loop(void)
 
     /*=END Send_Reuse_Session =====================================*/
   }
+#endif
 
 // **************************************************************************************************
 // **************************************************************************************************
@@ -1041,6 +1131,10 @@ void loop(void)
   measureOperatingTime(pumpStatus, pumpControl);
   selectPump(pumpStatus, pumpControl);
   manualPumpOperation(pumpControl);
+#if isLiveSystem == 0
+  reportPumpChanges();
+#endif
+  serviceWifi();
 
   // input command via serial interface
   //**************************************************************************************
@@ -1056,14 +1150,34 @@ void loop(void)
     value++;
   }
 
-  // serial input is not yet working reliably
 #define useSerialInput
 #ifdef useSerialInput
+#if isLiveSystem == 0
+  // Collect a command without holding up pump control while USB is idle.
+  static uint32_t lastByte = 0;
+  static bool overflow = false;
+  bool lineEnd = false;
+  for (int i = 0; i < 32 && Serial.available() > 0; ++i) {
+    const char ch = Serial.read();
+    lastByte = millis();
+    if (ch == '\r' || ch == '\n') {
+      lineEnd = true;
+      break;
+    }
+    if (receivedString.length() < 32) receivedString += ch;
+    else overflow = true;
+  }
+  if (receivedString.length() && (lineEnd || millis() - lastByte >= 150U))
+  {
+    if (overflow) receivedString = "";
+    overflow = false;
+#else
   // if there's any serial available, read it:
   if (Serial.available() > 0)
   {
 
     receivedString = Serial.readString();
+#endif
 
     Serial.println();
     Serial.print("rec:-");
@@ -1072,6 +1186,12 @@ void loop(void)
 
     Serial.print("len: "); Serial.println(receivedString.length());
 
+#if isLiveSystem == 0
+    if (receivedString == "wifi-on") {
+      schedule.resume();
+      Serial.println("DEV: WiFi pause cancelled");
+    }
+#endif
     if (receivedString == "rm")
     {
       Serial.println("resetting measure of runtimes");
@@ -1083,6 +1203,9 @@ void loop(void)
       Serial.println("rebooting now...");
       ESP.restart();
     }
+#if isLiveSystem == 0
+    receivedString = "";
+#endif
   }
 #endif // useSerialInput
 

@@ -1,15 +1,40 @@
 # Systembetrieb und Diagnose
 
+## Ausfall und Wiederanlauf
+
+Nach Angabe des Anlagenbetreibers vom 29.12.2026 steuert ausschließlich der
+ESP32 beide Pumpen. Bei einem Ausfall des ESP32 fällt die automatische
+Pumpensteuerung aus. Es gibt keine unabhängige Rückfallebene. Auch die
+Pegelschalter benötigen für die automatische Ansteuerung den ESP32.
+
+Die Firmware wertet die lokalen Eingänge aus und schreibt die Pumpenbefehle,
+bevor sie den ersten WLAN-Verbindungsversuch startet. Das gilt auch nach
+einer Stromunterbrechung. Der elektrische Zustand der Ausgänge während des
+Resets und die reale Anlaufzeit müssen am Prüfstand verifiziert werden.
+
 ## WLAN-Verbindung
 
-Das Gerät arbeitet als WLAN-Station. Beim Start setzt es seinen Hostnamen,
-verbindet sich mit dem konfigurierten WLAN und gibt die zugewiesene IP-Adresse
-über die serielle Schnittstelle aus.
+Das Gerät arbeitet als WLAN-Station. Die Hauptschleife wartet weder auf
+die Anmeldung noch auf die Zuweisung einer IP-Adresse. Fehlendes WLAN
+löst keinen Neustart aus. Die lokale Messung und Pumpensteuerung laufen
+auch ohne Verbindung.
 
-Kommt innerhalb des vorgesehenen Zeitfensters keine Verbindung zustande, wird
-der ESP neu gestartet. Nach mehreren Fehlern bei der externen
-Datenübertragung schaltet `restartWiFi()` das WLAN kurz aus und baut die
-Verbindung neu auf.
+- Nach zehn Sekunden ohne Verbindung meldet die Firmware den Offlinebetrieb.
+  Sie versucht die Anmeldung alle 30 Sekunden ab dem ersten Versuch erneut.
+- Beim Verlust einer bestehenden Verbindung startet sofort ein neuer Versuch.
+  Bei weiterem Ausfall gilt wieder der 30-Sekunden-Abstand.
+- Sobald die Verbindung steht, startet die Firmware Webserver, mDNS und
+  NTP und gibt die IP-Adresse seriell aus. Bei erneutem Verbindungsaufbau
+  werden die Dienste wieder gestartet.
+- Ausfall und Wiederherstellung erscheinen seriell und bei verfügbarem
+  LittleFS einmal je Zustandswechsel in `/error.log`. Ohne gültige Uhrzeit
+  enthält der WLAN-Eintrag die Sekunden seit dem Start.
+- Offline entfallen POST, E-Mail und WhatsApp. Die Firmware holt dabei
+  ausgefallene Alarmmeldungen nicht automatisch nach.
+
+Nach sechs aufeinanderfolgenden negativen POST-Ergebnissen stößt
+`restartWiFi()` eine Neuverbindung ohne Warteschleife an. Bei bestehendem
+WLAN können Netzwerkaufrufe weiterhin die Pumpenausgabe verzögern (Z02).
 
 Die WLAN-Zugangsdaten sind derzeit als Konstanten im Header hinterlegt. Für
 eine veröffentlichte oder gemeinsam genutzte Codebasis sollten sie in eine

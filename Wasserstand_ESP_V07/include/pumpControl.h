@@ -44,7 +44,13 @@ struct PumpControl
 void measureOperatingTime(PumpStatus &pumpStatus, PumpControl &pumpControl);
 void controlPump(PumpControl &pumpControl);
 void selectPump(PumpStatus &pumpStatus, PumpControl &pumpControl);
-void manualPumpOperation(PumpControl &PumpControl);
+struct PumpOutputs {
+    bool pump1;
+    bool pump2;
+    const char *mode;
+};
+const PumpOutputs &lastPumpOutputs();
+void manualPumpOperation(const PumpControl &control);
 void initTimeZone();
 void checkDailyTrigger(PumpStatus &pumpStatus, PumpControl &pumpControl,
                        int &triggerCheckPump);

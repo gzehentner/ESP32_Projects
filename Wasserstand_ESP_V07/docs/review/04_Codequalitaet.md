@@ -38,6 +38,8 @@ Die Befunde beruhen auf statischer Analyse. Der Abgleich mit den Betriebsunterla
 
 ## Q03 · Der Hostname überschreitet im Entwicklungsprofil den lokalen Puffer
 
+> **Nachtrag zu Z01.** Der neue WLAN-Start übergibt den Hostnamen als zusammengesetztes Stringliteral. Der nachfolgend beschriebene Kopiervorgang entfällt.
+
 **Beleg.** `platformio.ini:25–29,33–39`, `include/waterlevel_defines.h:64–71`, `src/Wasserstand_V7.cpp:461` (`setup`), `src/myWiFiLib.cpp:15–18` (`connectWifi`).
 
 **Ablauf und Auswirkung.** Beim Start hängt `strcat` die Board-ID an das Präfix im lokalen Array an. Die statische Längenprüfung anhand der ausgelesenen Definitionen ergab folgende Werte einschließlich Nullterminator.

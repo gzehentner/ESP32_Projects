@@ -4,7 +4,7 @@ Dieser Plan folgt aus der statischen Prüfung. Er beschreibt spätere Änderunge
 
 | Schritt | Arbeit | Nachweis vor Abschluss |
 |---|---|---|
-| 1 · Schutzfunktion festlegen | F01–F04 priorisieren. Vorhandene externe Verriegelungen, Rückmeldungen und unabhängige Hochwasserabsicherung dokumentieren. | Freigegebene Zustandstabelle mit Wiederanlauf und Fristen. |
+| 1 · Schutzfunktion festlegen | F01–F04 priorisieren. Die fehlende unabhängige Rückfallebene berücksichtigen. Externe Verriegelungen und Rückmeldungen prüfen und dokumentieren. | Freigegebene Zustandstabelle mit Wiederanlauf und Fristen. |
 | 2 · Testbasis herstellen | Q02, Q05. Hosttests von Arduino und LittleFS trennen, Versionen festhalten. Die beiden Puffergrenzen Q03 und Z04 vor weiteren Geräteversuchen korrigieren. | T10, T15 sowie reproduzierbare Ist-Fälle aus T01–T07. |
 | 3 · Lokalbetrieb sichern | Z01, Z02, S01–S05, S10, Q01. Ausgänge und Messung vor Netzabhängigkeiten initialisieren. Eine zentrale Ausgabeentscheidung einführen, Diagnose isolieren und langsame Dienste zeitlich entkoppeln. | T01–T03, T05, T08 mit protokollierter maximaler Latenz, auch bei kombinierten Fehlern. |
 | 4 · Schalt- und Meldeverhalten korrigieren | S06–S08, S11, Z05. F05–F06 umsetzen. Hysterese, Zeitbasis und Meldeereignisse getrennt prüfen. | T04, T06, T07 mit allen Sprüngen und Kanalfehlern. |

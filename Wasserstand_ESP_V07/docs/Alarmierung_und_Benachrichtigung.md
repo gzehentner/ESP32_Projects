@@ -19,6 +19,10 @@ beeinflusst die Pumpensteuerung und die Benachrichtigungen.
 
 ## Zustandsabhängige Benachrichtigungen
 
+Die folgenden Versandregeln gelten für das Live-Profil. Im Dev-Profil
+bleiben die lokale Alarmauswertung und die Pumpensteuerung aktiv.
+Die Firmware verschickt dort weder E-Mails noch WhatsApp-Nachrichten.
+
 Benachrichtigungen werden nur bei einem Zustandswechsel vorbereitet. Beim
 ersten Programmdurchlauf wird bewusst keine Nachricht versendet.
 

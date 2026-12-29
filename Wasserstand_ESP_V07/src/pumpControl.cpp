@@ -14,6 +14,8 @@
 #include <waterlevel.h>
 #include <timeserver.h>
 #include <pumpControl.h>
+#include <PumpHistory.h>
+#include <esp_timer.h>
 #include <server.h>
 #include <MyLittleFSLib.h>
 
@@ -270,27 +272,28 @@ void checkDailyTrigger(PumpStatus &pumpStatus, PumpControl &pumpControl,
         }
 
         //*******************************************************************************
-        void manualPumpOperation(PumpControl & PumpControl)
-        {
-            // when manual control is active, automatic control is disabled
-            if (PumpControl.manualPumpControl == 1)
-            {
-                digitalWrite(GPout_pump1, PumpControl.manPump1Enabled);
-                digitalWrite(GPout_pump2, PumpControl.manPump2Enabled);
-            }
-            else if ((PumpControl.checkPump1 == 1) or (PumpControl.checkPump2 == 1))
-            {
-                // set output pin to control pump
-                digitalWrite(GPout_pump1, PumpControl.checkPump1);
-                digitalWrite(GPout_pump2, PumpControl.checkPump2);
-            }
-            else
-            {
-                // set output pin to control pump
-                digitalWrite(GPout_pump1, PumpControl.pump1_op);
-                digitalWrite(GPout_pump2, PumpControl.pump2_op);
-            }
-        }
+static PumpOutputs outputs = {false, false, "Start"};
+PumpHistory pumpHistory;
+
+const PumpOutputs &lastPumpOutputs()
+{
+    return outputs;
+}
+
+void manualPumpOperation(const PumpControl &control)
+{
+    // Keep the final commands for diagnostics, including manual and test overrides.
+    if (control.manualPumpControl == 1)
+        outputs = {control.manPump1Enabled != 0, control.manPump2Enabled != 0, "Hand"};
+    else if (control.checkPump1 == 1 || control.checkPump2 == 1)
+        outputs = {control.checkPump1 != 0, control.checkPump2 != 0, "Pumpentest"};
+    else
+        outputs = {control.pump1_op != 0, control.pump2_op != 0, "Automatik"};
+
+    digitalWrite(GPout_pump1, outputs.pump1);
+    digitalWrite(GPout_pump2, outputs.pump2);
+    pumpHistory.record(esp_timer_get_time() / 1000, outputs.pump1, outputs.pump2);
+}
 
         //*******************************************************************************
         void selectPump(PumpStatus & pumpStatus, PumpControl & pumpControl)

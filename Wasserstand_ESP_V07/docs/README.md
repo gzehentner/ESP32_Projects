@@ -3,6 +3,10 @@
 Diese Seite ist der zentrale Einstiegspunkt für die technische Dokumentation
 des Projekts.
 
+> **Die automatische Pumpensteuerung hängt allein vom ESP32 ab.**
+> Fällt er aus, übernimmt keine unabhängige Rückfallebene die Steuerung.
+> Siehe [Ausfall und Wiederanlauf](Systembetrieb_und_Diagnose.md#ausfall-und-wiederanlauf).
+
 ## Hardware und Anschlüsse
 
 - [Pinbelegung](Pinbelegung.md)  
