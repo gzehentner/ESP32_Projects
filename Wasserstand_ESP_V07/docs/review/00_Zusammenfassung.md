@@ -1,0 +1,53 @@
+# Review der Wasserstandsüberwachung ESP32 V07
+
+Stand 29.12.2026 · Statische Prüfung des vorliegenden Arbeitsstands
+
+**Die lokale Pumpensteuerung erreicht bei einem Start ohne WLAN ihre Hauptschleife nicht.** Das ist der wichtigste Befund für den unbeaufsichtigten Betrieb. Bei Stromwiederkehr kann der Router später verfügbar sein als die Steuerung. Bleibt die Verbindung aus, wiederholt sich der Neustart. Das Risiko betrifft die untersuchte Firmware. Eine unabhängige Schutzschaltung ist nicht bewertet.
+
+## Gemeinsame Risikobewertung
+
+| Priorität | Anzahl | Bedeutung im Review |
+|---|---:|---|
+| P0 | 5 | Schutzfunktion kann ausfallen oder übersteuert werden |
+| P1 | 12 | Wichtige Funktion gefährdet, darunter auch ein reines Dev-Problem |
+| P2 | 12 | Zuverlässigkeit, Diagnose oder Betriebsdaten eingeschränkt |
+| P3 | 1 | Reproduzierbarkeit der Builds |
+| P4 | 0 | Keine rein optionale Optimierung separat erfasst |
+
+30 Befunde einschließlich drei eigener Dokumentationsbefunde. Die Priorität bewertet die mögliche Auswirkung. Sie sagt weder etwas über die Eintrittshäufigkeit noch über die Sicherheit des Nachweises aus. Die fünf P0-Fälle sind keine fünf nachgewiesenen Programmierfehler.
+
+| P0 | Auslöser | Ergebnis und Einschränkung |
+|---|---|---|
+| Z01 | Start ohne WLAN | Neustart vor lokaler Pumpeninitialisierung. Verbindungsverlust im laufenden Betrieb hat einen anderen Pfad. |
+| S01 | Handbetrieb mit beiden Befehlen aus | Auch Stufe 6 setzt sich nicht durch. Ob eine Wartungssperre Vorrang haben muss, ist offen. |
+| S02 | Tagesprüfung bei Anforderung beider Pumpen | Während der einzelnen Testphasen erhält nur eine Pumpe den Einschaltbefehl. In der Pause greift wieder die Automatik, sofern kein Handbetrieb aktiv ist. |
+| S03 | Simulation bei angeschlossener Anlage | Ersatzwerte erreichen die reale Ausgabe. Sensorpins wechseln ihre Richtung. Elektrische Folgen hängen von der Beschaltung ab. |
+| S04 | Unbrauchbarer Analogwert und inkonsistente Kontakte | Bei niedrigem Ersatzwert und fehlendem AH löst AHH allein keinen Pumpenstart aus. Intakte Kontakte AH und AHH ermöglichen weiterhin Stufe 5. |
+
+## Weitere entscheidende Ergebnisse
+
+- Die Modulaufteilung erleichtert die Prüfung. Gemeinsame globale Zustände und synchrone Kommunikation vor der Ausgabe erschweren verbindliche Reaktionszeiten. Die Live-Filterung allein benötigt zwischen vollständigen Blöcken mindestens 60,6 Sekunden.
+- Bei Stufe 5 liegt die Live-Zeitgrenze für B bei 360 Sekunden seit dem letzten Timer-Reset. Stufe 6 fordert beide sofort logisch an. Handbetrieb, Test und Wartezeiten beeinflussen die tatsächliche Ausgabe.
+- Ein direkter Sprung auf 6 kann ohne passende Meldung bleiben. Ein SMTP-Verbindungsfehler verhindert auch den WhatsApp-Versuch.
+- Beim Start wird die gespeicherte Zuordnung regulär gelöscht. Laufzeitzähler und POST können vom ausgegebenen Pumpenbefehl abweichen.
+
+**Empfehlung:** Zuerst Reaktionsfristen, Wartungssperren, Sensorersatz und Wiederanlauf festlegen. Danach lokale Steuerung vom Netzwerk unabhängig machen und die Betriebsarten anhand der endgültigen GPIO-Befehle prüfen.
+
+## Wegweiser
+
+| Bericht | Inhalt |
+|---|---|
+| [Architektur](01_Architektur.md) | Ablauf, Zusammenwirken, A01 |
+| [Steuerungslogik](02_Steuerungslogik.md) | S01–S12 |
+| [Zuverlässigkeit](03_Zuverlaessigkeit.md) | Z01–Z09 |
+| [Codequalität](04_Codequalitaet.md) | Q01–Q05 |
+| [Dokumentationsprüfung](05_Dokumentationspruefung.md) | D01–D03 und bestätigte Aussagen |
+| [Testmatrix](06_Testmatrix.md) | Modellrechnungen und 15 geplante Prüfungen |
+| [Offene Anforderungen](07_Offene_Anforderungen.md) | Acht fachliche Entscheidungen |
+| [Maßnahmenplan](08_Massnahmenplan.md) | Reihenfolge und Abnahme |
+
+## Vorgehen und Grenzen
+
+Drei parallele Fachprüfungen untersuchten zuerst den Quellcode. Die Hauptprüfung verfolgte die Pfade über Modulgrenzen, prüfte Gegenbeispiele und glich die Befunde mit den Markdown-Unterlagen ab. Im Fokus standen die ESP32-Profile, eigene Firmwaremodule, Header, PlatformIO-Konfiguration und vorhandenen Pumpentests. Bibliotheksinternas, Hilfsskripte, historische Artefakte und Gegenstellen wurden nicht vollständig geprüft.
+
+Kein Firmware-Build, keine Ausführung der C++-Tests, keine Uploads, keine Hardware- oder Produktivzugriffe. Die Modellrechnungen prüfen ausgewählte Bedingungen. Reale Latenzen, Heapentwicklung, elektrische Pegel, tatsächliche Pumpenleistung und externe Verriegelungen bleiben ungemessen. Der Bericht ist keine Freigabe für den Anlagenbetrieb.
