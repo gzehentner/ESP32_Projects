@@ -6,7 +6,7 @@ Statische Prüfung der ESP32-Pfade. Alle CPP-Dateien liegen in `src/`, die Heade
 |---|---|---|---|
 | Z01 | P0 | Nachgewiesener logischer Fehler | Hoch für den Programmablauf, keine unabhängige Rückfallebene laut Betreiber |
 | Z02 | P1 | Designschwäche | Hoch für die Blockade, konkrete Zeitfolgen offen |
-| Z03 | P1 | Nachgewiesener logischer Fehler | Hoch bei funktionsfähigem LittleFS |
+| Z03 | Offen | Löschbedingung vertauscht | Nur bei deleteSetupFile == 1 löschen |
 | Z04 | P1 | Nachgewiesener Programmierfehler | Hoch für den Grenzübertritt, Folge offen |
 | Z05 | P1 | Designschwäche | Hoch für den Ausfall beider Versandversuche beim Verbindungsfehler |
 | Z06 | P2 | Nachgewiesener logischer Fehler | Hoch für die Fehlerbehandlung |
@@ -43,7 +43,7 @@ Nach 20 erfolglosen Wartezyklen zu je 500 ms startet der ESP neu. Die Initialisi
 
 Bei `deleteSetupFile == 0` wird die Datei vor dem Lesen gelöscht. Nach erfolgreichem Löschen erzeugt die Anwendung sie aus dem mit Nullen initialisierten Zustand. Nach einem Wechsel auf Pumpe 2 und anschließendem Reset beginnt sie wieder mit Zuordnung 0. Das beeinträchtigt den Laufzeitausgleich. Auch bei erhaltener Datei würden seit dem letzten Wechsel hinzugekommene Laufzeiten fehlen. Die laufende Zählung aktualisiert nur den Arbeitsspeicher.
 
-**Abhilfe und Prüfung.** Löschen als ausdrückliche Wartungsaktion vorsehen. Einen zulässigen Verlust an Laufzeitdaten festlegen, konsistente Zwischenstände speichern, Schreibmenge und Rücklesewerte prüfen. Mit gültigen ungleichen Laufzeiten und Zuordnung 1 starten, ohne Wechsel weiterzählen, erneut starten und beide Wiederanlaufwerte mit dem vereinbarten Verlustfenster vergleichen.
+**Entscheidung.** Die Löschoption für die Entwicklung bleibt erhalten. Gemäß include/waterlevel_defines.h:207–208 soll nur der Wert 1 löschen. In src/Wasserstand_V7.cpp:745 steht derzeit der umgekehrte Vergleich. Keine zusätzlichen Speicherintervalle vorsehen.
 
 ## Z04 · Text mit 64 Nutzbytes überschreitet den Empfangspuffer
 
@@ -56,6 +56,8 @@ Ein gültiger Textrahmen darf genau 64 Byte enthalten. Der Puffer hat die Indize
 ## Z05 · SMTP-Verbindungsfehler unterdrückt den zweiten Meldeweg
 
 **Beleg.** `Wasserstand_V7.cpp:899–936` (`loop`), `EvaluateSensor.cpp:306–317,335–374,408–412` (`calculateWorstCaseAlarmState`, `prepareSendMail`).
+
+**Reparatur für später festgelegt.** Bei jeder für beide Kanäle vorgesehenen Meldung muss die Steuerung den WhatsApp-Versand auch dann versuchen, wenn die SMTP-Verbindung, die Anmeldung oder der E-Mail-Versand fehlschlägt.
 
 Beim Übergang von Stufe 4 auf 5 löst die Software eine Meldung aus. Schlägt die SMTP-Verbindung oder Anmeldung fehl, überspringt der Sprung zu `exit` auch WhatsApp. Bleibt Stufe 5 bestehen, löscht der nächste Durchlauf den Sendeauftrag. So kann selbst bei erreichbarem WhatsApp-Dienst die gesamte Fernmeldung ausfallen. Ein Fehler erst in `sendMail` lässt dagegen den WhatsApp-Versuch zu.
 
@@ -95,4 +97,4 @@ Die Prüfung auf mehr als 2048 Byte läuft nur bei negativem POST-Ergebnis. Bei 
 
 ## Abgleich nach der Quellcodeanalyse
 
-Die Neustartstrategie und die SMTP-Abhängigkeit stehen auch in `Systembetrieb_und_Diagnose.md:9–12` und `Alarmierung_und_Benachrichtigung.md:48–49`. Das bestätigt die Beschreibung, lässt aber die fachliche Zulässigkeit offen. Die 64 Nutzbytes in `SerialLink_README.md:38` liegen innerhalb des beschriebenen Protokolls. Den Angaben zur Wiederherstellung und Größenbegrenzung in `Persistenz_und_Fehlerprotokoll.md:14–24,43–48` stehen Z03 und Z09 entgegen.
+Die Neustartstrategie und die SMTP-Abhängigkeit stehen auch in `Systembetrieb_und_Diagnose.md:9–12` und `Alarmierung_und_Benachrichtigung.md:48–49`. Die SMTP-Abhängigkeit soll gemäß Z05 entfallen. Die 64 Nutzbytes in `SerialLink_README.md:38` liegen innerhalb des beschriebenen Protokolls. Den Angaben zur Wiederherstellung und Größenbegrenzung in `Persistenz_und_Fehlerprotokoll.md:14–24,43–48` stehen Z03 und Z09 entgegen.

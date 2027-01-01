@@ -18,6 +18,54 @@ Weboberfläche aktiviert, verwendet das Dev-Profil `/Wasserstand/dev/data_sql.ph
 für die Tabelle `WasserstandAllDevelop`. Das Live-Profil verwendet
 `/Wasserstand/live/data_sql.php` für `WasserstandAllLive`.
 
+## Automatischer Test der Pumpensteuerung am PC
+
+Im Projektverzeichnis mit PowerShell und MinGW-G++ ausführen
+
+```powershell
+.\test\run_pump_tests.ps1
+```
+
+Der Test kompiliert `src/pumpControl.cpp` jeweils für Dev und Live mit
+den Zeitwerten aus `waterlevel_defines.h`. Die Ersatzfunktionen unter
+`test/host` liefern die virtuelle Uhr und erfassen GPIO-Befehle sowie
+Speicheranforderungen. Der Test greift auf keine angeschlossene Anlage zu.
+Ein Fehler in einem der Profile ergibt einen fehlgeschlagenen Testlauf.
+
+Für jede der 3.125 möglichen Folgen von fünf Alarmstufen aus 2 bis 6
+werden beide A/B-Zuordnungen und drei Zeitabstände geprüft. Das ergibt
+18.750 Abläufe je Profil mit konstanten Betriebszeitzählern. Der Test
+vergleicht nach jedem Schritt die logischen Anforderungen, beide
+GPIO-Befehle, die Betriebsart und den letzten Historieneintrag.
+
+| Alarmfolge | Sollverhalten im Automatikbetrieb |
+|---|---|
+| 3 → 4 | Beide bleiben AUS. |
+| 3 → 5 → 4 vor Zuschaltung | Nur A bleibt angefordert. B bleibt auch nach Fristablauf in Stufe 4 AUS. Die physische Zuordnung darf wechseln. |
+| 5 → 4 → 5 nach Ablauf der Frist | Die zweite Pumpe kommt bei Rückkehr zu 5 hinzu. |
+| 5 mit beiden Pumpen → 4 | Beide bleiben EIN. |
+| 3 → 6 oder 5 → 6 | Beide sofort angefordert. |
+| 6 → 5 → 4 → 3 | Beide bleiben bis einschließlich 4 EIN, bei 3 beide AUS. |
+| Beliebiger Zustand → 2 oder 3 | Beide AUS. Die Wartezeit für B beginnt beim nächsten Anlauf neu. |
+
+Zusätzliche Fälle prüfen die Millisekunde vor und an der Zeitgrenze,
+den Überlauf der 32-Bit-Uhr, den Laufzeitausgleich, alle 128 Kombinationen
+der sieben binären Eingänge der Ausgangsauswahl und die Phasen des
+Tageslaufs. Ein eigener Test führt beim Übergang 5 → 4 auch die
+Betriebszeitzählung in der Reihenfolge von `loop()` aus. Für 5 → 4 und
+5 → 5 prüft er beide Zuordnungen mit 0, 19 und 20 Einheiten Vorsprung
+vor dem nächsten Zählschritt. Nur bei 20 → 21 muss die Hauptpumpe wechseln.
+
+Bei gleichen Anfangszählern und anhaltender Einzelanforderung in Stufe 4
+werden 105 Zählschritte simuliert. Erwartet werden Wechsel bei Schritt
+21, 63 und 105. Nach jedem Wechsel muss die neue Hauptpumpe zuerst den
+Rückstand von 21 Einheiten aufholen und danach selbst 21 Einheiten
+Vorsprung erreichen. Dabei bleibt pro Durchlauf genau ein Ausgang EIN.
+
+Der Test beginnt bei der berechneten Alarmstufe. Sensorverarbeitung,
+elektrische Schaltwirkung, lokale Uhrzeit für den Tagesstart und der
+tatsächliche Inhalt von LittleFS sind nicht Teil dieses Tests.
+
 ## Simulation der Pegelschalter
 
 Im Simulationsmodus werden die Anschlüsse der Pegelschalter zeitweise als

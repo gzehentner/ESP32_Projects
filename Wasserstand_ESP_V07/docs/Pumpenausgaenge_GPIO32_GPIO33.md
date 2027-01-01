@@ -22,13 +22,16 @@ Die Analyse basiert auf dem aktuellen Quellcode, insbesondere auf:
 | GPIO33 | `GPout_pump2` | Pumpe 2 | `HIGH` / `1` = ein |
 
 Die Pins werden in `setup()` zunächst mit `digitalWrite(..., 0)` auf AUS gesetzt
-und anschließend als Ausgänge konfiguriert. Damit ist der vorgesehene sichere
-Startzustand beider Pumpen AUS.
+und anschließend als Ausgänge konfiguriert. Der elektrische Zustand während
+des Resets und vor der Initialisierung ist damit nicht belegt.
 
-Die einzige aktive Ausgabe auf GPIO32 und GPIO33 erfolgt in
-`manualPumpOperation()`. Der Name ist etwas missverständlich, weil diese
-Funktion nicht nur den Handbetrieb, sondern auch den täglichen Test und den
-Automatikbetrieb auf die physischen Ausgänge schreibt.
+Im laufenden Betrieb schreibt `manualPumpOperation()` die ausgewählten
+Befehle auf GPIO32 und GPIO33. Der erste Aufruf erfolgt vor dem ersten
+WLAN-Verbindungsversuch. `lastPumpOutputs()` liefert die Befehle und die
+wirksame Betriebsart für die Webanzeige und die serielle Dev-Diagnose.
+`pumpHistory` speichert den Anfangszustand und Änderungen der Ausgangswerte
+für das [Diagramm](Webserver_und_Datenkommunikation.md#wasserstand-und-pumpen).
+Diese Anzeigen belegen weder Motorlauf noch Förderleistung.
 
 ## Priorität der Betriebsarten
 
@@ -45,9 +48,9 @@ folgenden Quellen aus:
 | 2 | `checkPump1 == 1` oder `checkPump2 == 1` | `checkPump1` | `checkPump2` |
 | 3 | sonst | `pump1_op` | `pump2_op` |
 
-Wichtig: Der Handbetrieb übersteuert sowohl die automatische
-Wasserstandssteuerung als auch den täglichen Testlauf. Der Pumpentest
-übersteuert die automatische Wasserstandssteuerung.
+Der Handbetrieb hat auch bei Höchstalarm Vorrang. Der Test übersteuert die
+Automatik nur während der beiden Einschaltphasen. In der Pause sind beide
+Prüfsignale 0 und ohne Handbetrieb entscheidet die Automatik.
 
 ## 1. Automatikbetrieb nach Wasserstand
 
@@ -126,18 +129,24 @@ Die Funktion erzeugt die Zustände der logischen Haupt- und Zusatzpumpe:
 
 - Bei `alarmState >= 6` werden Pumpe A und Pumpe B sofort eingeschaltet.
 - Bei `alarmState >= 5` wird zuerst Pumpe A eingeschaltet.
-- Bleibt der Zustand mindestens 5, wird Pumpe B nach `timeToSecondPump`
-  zusätzlich eingeschaltet.
+- Bei Stufe 5 wird B zugeschaltet, wenn A bereits angefordert ist und die
+  Zeitbedingung erfüllt ist. Stufe 6 umgeht diese Verzögerung.
 - Bei `alarmState <= 3` werden beide Pumpen ausgeschaltet.
-- Bei Alarmzustand 4 wird kein Pumpenzustand verändert. Dadurch bleiben
-  bereits laufende Pumpen beim Absinken von Zustand 5 zunächst an und werden
-  erst bei Zustand 3 oder niedriger ausgeschaltet.
+- Bei Alarmzustand 4 bleiben die logischen Anforderungen A und B erhalten.
+  War nur A angefordert, bleibt B auch nach Ablauf der Wartezeit aus.
+  Waren beide angefordert, bleiben beide an. Für die physischen Ausgänge
+  ist zusätzlich die Zuordnung in `selectPump()` entscheidend.
 
-In der aktuellen Entwicklungs- und Live-Konfiguration ist
-`timeToSecondPump = 10` bei `timeUnit_opTime = 1000 ms`; die zweite Pumpe
-startet daher nach ungefähr 10 Sekunden. Der Vergleich verwendet `> 10`,
-sodass der reale Start abhängig von der Schleifenlaufzeit geringfügig später
-erfolgen kann.
+| Profil | `timeUnit_opTime` | `timeToSecondPump` | Zeitbedingung erstmals erfüllt |
+|---|---:|---:|---:|
+| Dev | 1.000 ms | 10 | 11 Sekunden |
+| Live | 60.000 ms | 5 | 6 Minuten |
+
+`controlPump()` teilt die verstrichenen Millisekunden ganzzahlig durch
+die Zeiteinheit und vergleicht mit `>`. Bezugspunkt ist der letzte
+Durchlauf mit ausgeschalteter logischer Pumpe A. Deshalb kann die Zeit
+zwischen den tatsächlichen Ausgangsbefehlen abweichen. Bei 5 → 4 → 5
+läuft die Zeit weiter, solange A angefordert bleibt.
 
 #### `selectPump()`
 
@@ -150,17 +159,36 @@ Pumpen:
 - `linkPump == 1`: A → Pumpe 2/GPIO33, B → Pumpe 1/GPIO32
 
 Die Zuordnung wird anhand der gespeicherten Betriebszeiten gewechselt. Ist
-die Differenz größer als `opTimeToExchange` (aktuell 10 Zeiteinheiten), wird
+die Differenz größer als `opTimeToExchange` (20 gezählte Sekunden im
+Dev-Profil bzw. 20 gezählte Minuten im Live-Profil), wird
 die Pumpe mit der geringeren bisherigen Betriebszeit zur Hauptpumpe A. Die
-Zuordnung und Betriebszeiten werden in `setup.ini` gespeichert.
+Zuordnung und Betriebszeiten werden beim Wechsel in `setup.ini` gespeichert.
+Beim Start löscht `setup()` die Datei mit der derzeitigen Einstellung
+`deleteSetupFile == 0` vor dem Einlesen. Bei erfolgreichem Löschen gehen
+die gespeicherten Werte verloren (Review Z03).
+
+**Betriebszeitausgleich im laufenden Betrieb.** Die Zuordnung soll auch
+bei aktiver Förderung wechseln, sobald die bisherige Hauptpumpe die
+Wechselgrenze gegenüber der anderen Pumpe überschreitet. Stufe 4 hält
+die Anzahl der automatisch angeforderten Pumpen konstant.
+
+| Übergang 5 → 4 bei A = Pumpe 1, B aus | GPIO32 | GPIO33 |
+|---|---|---|
+| Pumpe 1 hat höchstens 20 Einheiten Vorsprung | EIN | AUS |
+| Vorsprung steigt von 20 auf 21 Einheiten | AUS | EIN |
+
+Für A = Pumpe 2 gilt das spiegelbildlich. Sind A und B gleichzeitig
+angefordert, bleiben beide Ausgänge bei einer Neuzuordnung eingeschaltet.
+Der [Automatiktest](Test_und_Simulation.md#automatischer-test-der-pumpensteuerung-am-pc)
+prüft die Befehle nach jedem Durchlauf. Eine unterbrechungsfreie
+hydraulische Förderung lässt sich daraus nicht ableiten.
 
 #### `measureOperatingTime()`
 
-Diese Funktion addiert die Laufzeit der physischen Pumpen anhand von
-`pump1_op` und `pump2_op`. In der aktuellen Konfiguration entspricht eine
-Zeiteinheit einer Sekunde. Gezählt wird der automatische physische
-Pumpenzustand; Handbetrieb und täglicher Test werden dabei nicht gesondert in
-die Betriebszeit aufgenommen.
+Die Zähler verwenden `pump1_op` und `pump2_op` aus der letzten
+Automatikzuordnung. Ein reiner Testlauf bei normalem Wasserstand erhöht
+sie daher nicht. Umgekehrt können sie weiterzählen, wenn der Handbetrieb
+oder der Test eine automatisch angeforderte Pumpe ausschaltet.
 
 ## 2. Handbetrieb über den Webserver
 
@@ -185,29 +213,81 @@ Bedienwerte direkt auf GPIO32 und GPIO33. Wird der Handbetrieb ausgeschaltet,
 werden beide manuellen Pumpenfreigaben auf 0 gesetzt. Danach übernimmt wieder
 der tägliche Test oder die automatische Steuerung.
 
+### Geplant · Automatische Rückkehr nach 60 Minuten
+
+**Die aktuelle Firmware beendet den Handbetrieb noch nicht automatisch.** Bis zur Umsetzung muss der Bediener ihn selbst ausschalten.
+
+| Bedienung oder Ereignis | Geplantes Verhalten |
+|---|---|
+| Handbetrieb einschalten | Die Restzeit beginnt bei 60:00 Minuten. Der Handbetrieb hat auch bei Höchstalarm Vorrang. |
+| Pumpe 1 oder 2 von Hand ein- oder ausschalten | Jeder vom ESP angenommene Schaltbefehl setzt die Restzeit für beide Pumpen gemeinsam auf 60:00 zurück. |
+| Webseite öffnen, aktualisieren oder schließen | Die Restzeit läuft unverändert weiter, auch bei WLAN-Ausfall. |
+| Handbetrieb ausschalten oder Zeit abgelaufen | Beide Handfreigaben löschen und die reguläre Steuerung sofort neu auswerten. Pumpen können selbsttätig anlaufen. |
+| ESP neu starten | In Automatik starten. Der alte Countdown entfällt. |
+
+Die Webseite zeigt die Restzeit gut sichtbar in Minuten und Sekunden an. Ab **05:00** blinkt sie rot. Nach der Rückstellung zeigt die Seite wieder Automatik an. Eine LED ist dafür nicht erforderlich.
+
+**Für Wartungsarbeiten beachten:** Der Handbetrieb ist keine dauerhafte Einschaltsperre. Umgekehrt kann bei manuell ausgeschalteten Pumpen die automatische Förderung bis zum Ablauf ausbleiben. Jede erneute Betätigung einer Pumpentaste verlängert diese Frist.
+
 ## 3. Täglicher Pumpentest
 
-### Verwendete Eingänge
+### Auslösung und Wiederanlauf
 
-Der Test wird nicht von einem GPIO ausgelöst, sondern von der lokalen Uhrzeit:
+`checkDailyTrigger()` löst in beiden Profilen beim ersten Durchlauf
+zwischen **01:00:00 und 01:00:59 Uhr Ortszeit** aus. Die Zeitzone
+berücksichtigt die mitteleuropäische Sommerzeit. Die Firmware prüft, ob die
+Systemzeit mindestens dem 1. Januar 2020 UTC entspricht. Sie prüft dabei
+weder die aktuelle WLAN-Verbindung noch eine erfolgreiche NTP-Abfrage.
+Nach einer Synchronisierung kann der Test daher auch offline starten.
 
-- Zeitquelle: Systemzeit, typischerweise über NTP synchronisiert
-- Zeitzone: `CET-1CEST` mit Sommerzeitregel
-- Auslösezeit: einmal täglich um 01:00 Uhr
-- Ungültige bzw. noch nicht synchronisierte Zeit verhindert den Test
+- Liegt während der gesamten Minute keine plausible Uhrzeit vor, entfällt
+  der Tageslauf. Es gibt keinen automatischen Nachholtermin.
+- `lastTriggeredYDay` verhindert eine zweite Auslösung am selben Tag im
+  laufenden Betrieb. Nach einem Neustart innerhalb der Auslöseminute kann
+  der Test erneut beginnen. Eine unterbrochene Phase wird nicht fortgesetzt.
+- Die optionale Einstellung `DEBUG_DAILY_TRIGGER` ist in beiden Profilen
+  deaktiviert. Aktiviert prüft sie auf Sekunde 0 jeder Minute. Der
+  Debug-Schalter der Weboberfläche ändert diesen Zeitplan nicht.
 
-### Ablauf
+### Phasen und wirksame Ausgänge
 
-`checkDailyTrigger()` erzeugt `triggerCheckPump`. `checkPump()` führt danach
-folgende Sequenz aus:
+`checkPump()` prüft zuerst die physische Pumpe 1, dann Pumpe 2.
+Die A/B-Zuordnung durch `selectPump()` ändert diese Reihenfolge nicht.
+In beiden Profilen gilt `DAILY_PUMP_RUN_TIME = 5000` ms.
 
-1. Pumpe 1 für `DAILY_PUMP_RUN_TIME` einschalten.
-2. Eine Pause derselben Dauer einhalten.
-3. Pumpe 2 für dieselbe Dauer einschalten.
-4. Beide Prüfsignale wieder ausschalten.
+| Phase | Prüfsignale 1 / 2 | Ohne Handbetrieb bei Stufe 3 | Ohne Handbetrieb bei Stufe 6 |
+|---|---|---|---|
+| Pumpe 1 prüfen | 1 / 0 | P1 EIN, P2 AUS | P1 EIN, P2 AUS |
+| Pause | 0 / 0 | beide AUS | beide EIN |
+| Pumpe 2 prüfen | 0 / 1 | P1 AUS, P2 EIN | P1 AUS, P2 EIN |
+| Test beendet | 0 / 0 | beide AUS | beide EIN |
 
-`DAILY_PUMP_RUN_TIME` ist aktuell auf 5000 ms eingestellt. Der Testlauf hat
-Vorrang vor der Automatik, aber nicht vor dem Handbetrieb.
+Die drei Testphasen dauern zusammen rund 15 Sekunden. Jede Phase endet
+beim ersten Aufruf mit mehr als 5000 ms seit ihrem Beginn. Die Zeitmessung
+verwendet `millis()`. Verzögerte Schleifendurchläufe können die Phasen
+verlängern. Die Zeit bis zum nächsten Wechsel beginnt dann neu.
+
+**Bei Höchstalarm kann der Test eine angeforderte Pumpe abschalten**
+(Review S02). Während der Pause und nach dem Test gilt wieder die aktuelle
+Automatik. Im Handbetrieb läuft die Zeitfolge im Hintergrund weiter.
+Wird der Handbetrieb während des Tests beendet, wirkt die dann aktive
+Phase. Eine zuvor übersteuerte Phase wird nicht wiederholt.
+
+### Prüfung an der separaten Teststeuerung
+
+1. Bei getrennten Pumpen den Handbetrieb ausschalten, Stufe 3 herstellen
+   und die lokale Uhrzeit kontrollieren. Vor 01:00 Uhr den seriellen
+   Monitor im Dev-Profil öffnen (115200 Baud).
+2. Auf `trigger check pump` und die Folge P1 EIN → beide AUS → P2 EIN →
+   beide AUS achten. Die Diagnose zeigt während der Pause `Automatik`.
+3. Nach dem Durchlauf `/graph.htm` aktualisieren und die letzten fünf
+   Minuten wählen. Bei Stufe 3 müssen ein gelber und anschließend ein
+   blauer Abschnitt mit etwa fünf Sekunden Abstand zu sehen sein.
+   Die aktuellen LEDs allein können kurze Phasen zwischen zwei Abrufen
+   verpassen.
+4. Im Fehlerprotokoll nach `daily check pump triggered` suchen. Dieser
+   Eintrag dokumentiert nur die Auslösung. Auch bei aktivem Handbetrieb
+   kann er erscheinen, ohne dass ein Testbefehl am Ausgang wirksam wurde.
 
 ## Zusammenfassung je Ausgang
 

@@ -21,17 +21,17 @@ Stand 29.12.2026 · Statische Prüfung des vorliegenden Arbeitsstands
 | P0 | Auslöser | Ergebnis und Einschränkung |
 |---|---|---|
 | Z01 | Start ohne WLAN | Neustart vor lokaler Pumpeninitialisierung. Verbindungsverlust im laufenden Betrieb hat einen anderen Pfad. |
-| S01 | Handbetrieb mit beiden Befehlen aus | Auch Stufe 6 setzt sich nicht durch. Ob eine Wartungssperre Vorrang haben muss, ist offen. |
-| S02 | Tagesprüfung bei Anforderung beider Pumpen | Während der einzelnen Testphasen erhält nur eine Pumpe den Einschaltbefehl. In der Pause greift wieder die Automatik, sofern kein Handbetrieb aktiv ist. |
-| S03 | Simulation bei angeschlossener Anlage | Ersatzwerte erreichen die reale Ausgabe. Sensorpins wechseln ihre Richtung. Elektrische Folgen hängen von der Beschaltung ab. |
-| S04 | Unbrauchbarer Analogwert und inkonsistente Kontakte | Bei niedrigem Ersatzwert und fehlendem AH löst AHH allein keinen Pumpenstart aus. Intakte Kontakte AH und AHH ermöglichen weiterhin Stufe 5. |
+| S01 | Handbetrieb mit beiden Befehlen aus | Vorrang vor Pumpentest und Automatik auch bei Stufe 6 bestätigt. Geplant ist die Rückkehr zur Automatik 60 Minuten nach Aktivierung oder letztem manuellen Pumpenbefehl. |
+| S02 | Tagesprüfung bei laufenden Pumpen | Für später vorgesehen. Läuft mindestens eine Pumpe, entfällt die Prüfung. Erst zum nächsten regulären Termin nach Ende des Pumpbetriebs wieder prüfen. |
+| S03 | Simulation bei angeschlossener Anlage | Die Relais-Eingänge können laut Betreiber bei vorhandener Beschaltung ohne elektrische Folgen als Ausgänge arbeiten. Simulierte Sensorwerte beeinflussen weiterhin die realen Pumpenbefehle. |
+| S04 | Unbrauchbarer Analogwert und inkonsistente Kontakte | Bei einem fehlerhaft niedrigen Analogwert und fehlendem AH löst AHH allein keinen Pumpenstart aus. Künftig soll AHH allein in der Automatik einen Pumpenstart auslösen können. |
 
 ## Weitere entscheidende Ergebnisse
 
-- Die Modulaufteilung erleichtert die Prüfung. Gemeinsame globale Zustände und synchrone Kommunikation vor der Ausgabe erschweren verbindliche Reaktionszeiten. Die Live-Filterung allein benötigt zwischen vollständigen Blöcken mindestens 60,6 Sekunden.
-- Bei Stufe 5 liegt die Live-Zeitgrenze für B bei 360 Sekunden seit dem letzten Timer-Reset. Stufe 6 fordert beide sofort logisch an. Handbetrieb, Test und Wartezeiten beeinflussen die tatsächliche Ausgabe.
-- Ein direkter Sprung auf 6 kann ohne passende Meldung bleiben. Ein SMTP-Verbindungsfehler verhindert auch den WhatsApp-Versuch.
-- Beim Start wird die gespeicherte Zuordnung regulär gelöscht. Laufzeitzähler und POST können vom ausgegebenen Pumpenbefehl abweichen.
+- Die Modulaufteilung erleichtert die Prüfung. Gemeinsame globale Zustände und synchrone Kommunikation vor der Ausgabe erschweren verbindliche Reaktionszeiten. Zwischen zwei vollständigen Mittelwerten liegen im Livebetrieb mindestens 60,6 Sekunden. Der Betreiber akzeptiert die Verzögerung durch die Mittelwertbildung.
+- Bei Stufe 5 soll B nach fünf Minuten ohne Pegelrückgang zuschalten. Jeder gemessene Rückgang startet die Frist neu. Bei Stufe 6 sofort beide Pumpen anfordern (S07).
+- Aktuell kann die Meldung bei Stufe 6 fehlen. Künftig gilt bei jedem Eintritt in Stufe 6 und beim Start mit Stufe 6 einmalig Höchstalarm (S08). Zu beheben (Z05) ist der Ausfall des WhatsApp-Versuchs bei Fehlern der SMTP-Verbindung oder Anmeldung.
+- Der Entwicklungsschalter deleteSetupFile ist vertauscht. Aktuell löscht 0 die setup.ini, vorgesehen ist 1 (Z03). Laufzeitzähler und POST sollen künftig die endgültigen GPIO-Schaltbefehle verwenden (S09).
 
 **Empfehlung:** Zuerst Reaktionsfristen, Wartungssperren, Sensorersatz und Wiederanlauf festlegen. Danach lokale Steuerung vom Netzwerk unabhängig machen und die Betriebsarten anhand der endgültigen GPIO-Befehle prüfen.
 

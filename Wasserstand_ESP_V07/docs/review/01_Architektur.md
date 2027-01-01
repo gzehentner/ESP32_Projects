@@ -1,45 +1,71 @@
 # Architektur und Schnittstellen
 
-Die beiden ESP32-Profile nutzen denselben kooperativen Ablauf. Die fachliche Trennung in Sensor, Pumpen und Kommunikation ist gut nachvollziehbar. Zeitbudget und Ausfallverhalten hängen jedoch an einer gemeinsamen Schleife. Eine Bibliothek darf intern eigene Tasks nutzen, ohne dass dadurch der aufrufende Steuerungspfad unabhängig wird.
+## Ablauf der ESP32-Steuerung
+
+Die lokale Pumpensteuerung startet auch ohne WLAN. In beiden ESP32-Profilen laufen Messung, Bedienung, Kommunikation und Pumpenausgabe in einer gemeinsamen Schleife. Die erste Pumpenausgabe erfolgt vor dem ersten WLAN-Verbindungsversuch. Bei bestehender Verbindung können POST und Alarmversand die nächste Ausgabe verzögern.
+
+Das Diagramm zeigt den aktuellen Code. Die vorgemerkten Änderungen stehen weiter unten.
 
 ```mermaid
 flowchart TD
-  Boot --> WLAN
-  WLAN -->|Fehler| Boot
-  WLAN -->|verbunden| Init[GPIO, ADC, LittleFS, Watchdog]
-  Init --> Web[Handwerte kopieren, Zeit, Simulation, POST, Web und OTA]
-  Web --> ADC[ADS1115 oder Simulation, Blockmittel]
-  Web --> R[AHH, AH, AL]
-  ADC --> M[Maximum beider Alarmstufen]
+  Boot["Start und Initialisierung von GPIO, ADC, SerialLink, LittleFS und Watchdog"] --> Start["Handwerte übernehmen, Zeit und Simulation aktualisieren"]
+  Start --> Web["Bei WLAN: POST und Webanfragen bearbeiten"]
+  Web --> OTA["OTA bedienen"]
+  OTA --> ADC["Analogpegel oder Simulation auswerten"]
+  OTA --> R["Relaiskontakte AHH, AH und AL auswerten"]
+  ADC --> M["Höhere der beiden Alarmstufen übernehmen"]
   R --> M
-  M --> N[Nachrichten vorbereiten und ggf. senden]
-  N --> T[Tagesprüfung und Automatik A/B]
-  T --> L[Laufzeit und Zuordnung 1/2]
-  L --> G[Auswahl Hand vor Test vor Automatik]
-  G --> P[GPIO 32 und 33]
-  P --> U[SerialLink]
-  U --> Web
+  M --> N["Meldung vorbereiten und bei WLAN gegebenenfalls versenden"]
+  N --> T["Tagesprüfung und Automatik A/B auswerten"]
+  T --> L["Laufzeiten erfassen, A/B den Pumpen 1/2 zuordnen"]
+  L --> G["Vorrang: Handbetrieb vor Pumpentest vor Automatik"]
+  G --> P["GPIO32 und GPIO33 schalten"]
+  P --> W["WLAN-Verbindung prüfen und bei Bedarf aufbauen"]
+  W --> U["Serielle Bedienung und SerialLink"]
+  U --> Start
 ```
 
-| Verantwortung | Beleg | Konsequenz für die Prüfung |
+## WLAN und lokale Regelung
+
+`serviceWifi()` ruft nach der Pumpenausgabe den Verbindungsplaner `WifiSchedule` auf. Dieser steuert die Verbindungsversuche. `connectWifi()` startet den Aufbau ohne Warteschleife. Sobald die Verbindung steht oder wiederkehrt, richtet die Firmware die Zeitsynchronisation ein und startet mDNS und Webserver.
+
+- **Kaltstart ohne WLAN.** Die lokale Schleife läuft weiter. Der frühere Befund einer Neustartschleife allein wegen fehlenden WLANs (Z01) beschreibt einen älteren Codezustand.
+- **Verbindungsverlust.** Solange `wifiReady()` falsch ist, entfallen POST, Webbedienung und der Versand über E-Mail und WhatsApp. Die lokale Messung und Pumpenausgabe bleiben aktiv.
+- **Langsame Gegenstelle.** Bei bestehendem WLAN liegen POST und Alarmversand vor der Pumpenausgabe. Während eines blockierenden Aufrufs bleibt der letzte GPIO-Befehl bestehen. Dadurch können sich Ein- und Ausschalten sowie das Ende einer Testphase verzögern.
+
+Belege im Code sind [WLAN-Verwaltung](../../src/Wasserstand_V7.cpp#L423), [Verbindungsaufbau](../../src/myWiFiLib.cpp#L9) und [Aufruf nach der Pumpenausgabe](../../src/Wasserstand_V7.cpp#L1128).
+
+## Messung, Bedienung und Pumpenausgabe
+
+| Bereich | Aktuelles Verhalten | Code |
 |---|---|---|
-| Initialisierung | src/Wasserstand_V7.cpp 461–517, 581–595, 623–729 | WLAN entscheidet über den Eintritt in die Regelung. Ein fehlender ADS1115 bewirkt nur eine Diagnose. |
-| Datenalter | src/EvaluateSensor.cpp 81–173, 186–216 und src/Wasserstand_V7.cpp 829–862 | POST sieht den vorherigen Stand. Kontakte werden pro Durchlauf gelesen, der Analogwert bleibt zwischen zwei Blöcken konstant. |
-| Bedienung | src/Wasserstand_V7.cpp 743–745, 786–823, 846, 855 | Ein Webkommando kann bereits die Messquelle ändern, während die Pinrichtung und die kopierten Handwerte erst im nächsten Durchlauf folgen. |
-| Pumpen | src/pumpControl.cpp 39–118, 273–336 | A/B, Zuordnung 1/2 und endgültiger Ausgangsbefehl sind drei verschiedene Zustände. Ein Laufnachweis fehlt in diesem Pfad. |
-| Betriebsmittel | src/MyLittleFSLib.cpp 28–43, src/pumpControl.cpp 311–324 | Beim Wechsel liegt das Schreiben inklusive zwei Sekunden Pause vor der Ausgabe. |
-| Fernanzeige | src/Wasserstand_V7.cpp 1090–1166 | UART sendet unabhängig von der Freigabe des HTTP-Versands und der ersten vollständigen Filterung. |
+| Messung | Die Steuerung wertet die Kontakte in jedem Durchlauf aus. Im Livebetrieb liegen zwischen vollständigen Analogmittelwerten mindestens 60,6 s. Ein Fehler beim Start des ADS1115 wird protokolliert. | [ADC-Start](../../src/Wasserstand_V7.cpp#L668), [Pegelauswertung](../../src/EvaluateSensor.cpp#L75) |
+| Bedienung | Die Schleife übernimmt Handwerte und setzt die Pinrichtung vor der Webbedienung. Ein Webkommando kann die Messquelle noch im selben Durchlauf ändern. Pinrichtung und Handwerte folgen im nächsten Durchlauf. | [Beginn der Schleife](../../src/Wasserstand_V7.cpp#L828) |
+| Pumpenzuordnung | A und B bezeichnen Haupt- und Zusatzpumpe. Die Zuordnung legt fest, welche physische Pumpe welche Rolle übernimmt. Beim Wechsel kann das Speichern die Ausgabe um die Schreibpause von zwei Sekunden verzögern. | [Zuordnung](../../src/pumpControl.cpp#L296), [Dateizugriff](../../src/MyLittleFSLib.cpp#L28) |
+| Schaltbefehle | Handbetrieb hat auch bei Stufe 6 Vorrang. Danach folgen aktive Testphasen und Automatik. In der Testpause greift ohne Handbetrieb die Automatik. Die GPIO-Befehle belegen keinen tatsächlichen Motorlauf. | [Ausgabe](../../src/pumpControl.cpp#L273) |
+| Laufzeit und POST | Beide verwenden derzeit die Automatikwerte. POST läuft vor der neuen Messung und Ausgabe. Die Zähler werden vor der neuen Pumpenzuordnung aktualisiert. | [POST](../../src/ProjClient.cpp#L164), [Zählung](../../src/pumpControl.cpp#L39) |
+| Entwicklungsstart | Bei `deleteSetupFile == 0` wird `/setup.ini` vor dem Einlesen gelöscht. Nach erfolgreichem Löschen starten Zuordnung und Laufzeitzähler bei null. Die Bedingung ist vertauscht. Vorgesehen ist, dass nur `deleteSetupFile == 1` die Datei löscht und `0` sie erhält (Z03). | [Startlogik](../../src/Wasserstand_V7.cpp#L745) |
 
-## A01 · UART überträgt Zentimeter als Millimeter
+## A01 · Wasserstand über UART in Zentimetern
 
-**P2 · Nachgewiesener logischer Fehler · Sicherheit hoch** für das Datenformat. Nutzung des Empfangswerts vor Ort unbekannt.
+**Aktuell unkritisch.** Die UART-Verbindung zum zweiten ESP wird vor Ort derzeit nicht genutzt. Die ESP32-Firmware initialisiert SerialLink dennoch mit 9600 Baud auf GPIO4 (RX) und GPIO27 (TX). Sie versucht regelmäßig zu senden, unabhängig von WLAN, POST und dem Abschluss des ersten Filterblocks.
 
-In `loop()` (src/Wasserstand_V7.cpp 1140–1150) geht der Zahlenwert aus `Current2Waterlevel()` (src/EvaluateSensor.cpp 122, 138) unverändert in `WaterLevelData.level_mm` (include/SerialLink.h 50). Die Webgrafik benutzt Zentimeter (src/server.cpp 758–785). Ein Empfänger gemäß Vertrag zeigt bei 190 cm nur 190 mm an. Das verfälscht die Ferndiagnose. Die lokale Entscheidung verwendet weiterhin cm.
+Der Sender schreibt den Zahlenwert in Zentimetern unverändert in das als Millimeter deklarierte Feld `WaterLevelData.level_mm`. So könnte ein Empfänger den Wert 190 für 190 cm als 190 mm interpretieren. Die lokale Steuerung rechnet weiterhin in Zentimetern.
 
-**Vorschlag nach dem Review** — Einheit und Gültigkeit mit der Gegenstelle vereinbaren. Für den bestehenden mm-Vertrag am Sender umrechnen und vor dem ersten gültigen Wert keinen scheinbaren Nullpegel melden. T14 prüft beide Fälle.
+**Vor Inbetriebnahme des zweiten ESP** auf beiden Seiten `level_cm` verwenden und die Protokollbeschreibung anpassen. Der Zahlenwert bleibt unverändert. [Test T14](06_Testmatrix.md) prüft, dass der Empfänger vor dem ersten gültigen Messwert keinen scheinbaren Nullpegel anzeigt und anschließend 190 cm als 190 cm erhält.
 
-## Kombinierte Ausfälle
+Belege im Code sind [Initialisierung](../../src/Wasserstand_V7.cpp#L697), [Sendepfad](../../src/Wasserstand_V7.cpp#L1263) und [Datenformat](../../include/SerialLink.h#L50).
 
-1. Netzverlust im Betrieb erzwingt allein noch keinen Neustart. Kommt ein Reset hinzu, greift der Startpfad Z01. Ein funktionierender Watchdog garantiert deshalb keinen Wiederanlauf.
-2. Bei blockiertem Versand bleibt der vorherige GPIO-Befehl bestehen. Je nach Flanke verzögert das Einschalten oder Abschalten. Auch die zeitgesteuerte Testphase kann sich verlängern.
-3. Bei unterbrochenem Analogsignal und funktionierendem AH/AHH bleibt Stufe 5 möglich. Bei zusätzlich fehlendem AH kann AHH allein diesen Ersatzweg nicht aktivieren. Der unverdrahtete AHHH ist keine dritte Absicherung.
+## Festlegungen für spätere Änderungen
+
+| Bezug | Festlegung |
+|---|---|
+| S01 · Handbetrieb | Höchste Priorität beibehalten. Lokaler Countdown von 60 Minuten ab Aktivierung oder letzter manueller Pumpenschaltung. Restzeit im Web anzeigen, letzte fünf Minuten rot blinkend. Danach automatisch zurückschalten. |
+| S02 · Tagesprüfung | Läuft mindestens eine Pumpe, entfällt der Termin. Erst zum nächsten regulären Termin nach Ende des Pumpbetriebs wieder prüfen. |
+| S03, S05 · Simulation | Laut Betreiber ist der Richtungswechsel der Relais-Eingänge elektrisch unkritisch. Simulierte Sensorwerte beeinflussen die realen Pumpenbefehle. Filterverzögerung und gemischte Messblöcke sind akzeptiert. Vor und nach dem Wechsel sollten beide Pumpen möglichst stillstehen. Keine Zwangsabschaltung. |
+| S04 · Relais | Derzeit kann bei fehlerhaft niedrigem Analogwert und inaktivem AH der Kontakt AHH allein keinen Start auslösen. Künftig soll AHH allein in der Automatik dafür ausreichen. |
+| S08 · Höchstalarm | Bei jedem Eintritt in Stufe 6 und beim Start mit Stufe 6 einmalig per E-Mail und WhatsApp alarmieren. Bei unveränderter Stufe keine Wiederholung. Meldung an den Handbetrieb anpassen und Rückgänge auf 5 oder 4 melden. |
+| Z05 · Versand | WhatsApp auch bei fehlgeschlagener SMTP-Verbindung, Anmeldung oder E-Mail-Übertragung versuchen. |
+| S09 · Laufzeit und POST | Für beide ausschließlich die Datenquelle auf die zuletzt ausgegebenen GPIO-Befehle aus `lastPumpOutputs()` umstellen. Zählintervalle, Pumpenwechsel, Speicherung und POST-Format beibehalten. |
+
+Die Meldungstexte und Schaltfälle stehen in der [Steuerungslogik](02_Steuerungslogik.md), die Versandfehler unter [Z05](03_Zuverlaessigkeit.md) und die Prüffälle in der [Testmatrix](06_Testmatrix.md).
