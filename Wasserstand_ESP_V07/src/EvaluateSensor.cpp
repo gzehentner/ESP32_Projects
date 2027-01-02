@@ -55,7 +55,7 @@ int printOnChangeActive = 0;
 // global variables for send mail
 /*=================================================================*/
 String subject = "";
-String subjectAddon = "";
+
 
 String htmlMsg = "";
 String textMsg = "";
@@ -204,7 +204,7 @@ void SetAlarmState_from_relais()
   //++++++++++++++++++++++
   alarmStateRelaisOld = alarmStateRelais;
 
-  if ((val_AHH == 0) && (val_AH == 0))
+  if (val_AHH == 0)
   {
     alarmStateRelais = 5; // Alarm, pump running
   }
@@ -263,7 +263,7 @@ void SetAlarmState_from_level()
     alarmStateLevel = 5; // pump running
   }
   // switch with hysteresis
-  else if ((alarmStateLevel == 5) && (myValueFilteredAct > Level_AHH - Level_HIST))
+  else if ((alarmStateLevel >= 5) && (myValueFilteredAct > Level_AHH - Level_HIST))
   {
     alarmStateLevel = 5; // pump running
   }
@@ -337,7 +337,7 @@ void calculateWorstCaseAlarmState()
 /******************************************************** */
 /* prepare send mail depending on alarmState */
 /******************************************************** */
-void prepareSendMail()
+void prepareSendMail(bool online)
 /******************************************************** */
 {
   // reserve enough space for strings
@@ -345,9 +345,33 @@ void prepareSendMail()
   htmlMsg.reserve(200);
   textMsg.reserve(200);
 
-  if (useLiveMail == 1)
+  executeSendMail = false;
+  const String subjectAddon = useLiveMail ? "Übung - " : "";
+  // Startup can precede WiFi. Keep only a still-current highest alarm.
+  static bool pendingHigh = false;
+  if (alarmState != 6) pendingHigh = false;
+  else if (alarmStateOld != 6) pendingHigh = true;
+  if (!online) return;
+  if (pendingHigh)
   {
-    subjectAddon = "Übung - ";
+    pendingHigh = false;
+    subject = subjectAddon + "HÖCHSTALARM – Wasserstand Zehentner";
+    textMsg = subject + "\nDer Wasserstand hat Alarmstufe 6 erreicht.\n";
+    textMsg += manualPumpControl
+      ? "Achtung, Handbetrieb aktiv! Die Handbefehle übersteuern die Automatik. Bitte Stellung beider Pumpen prüfen."
+      : "Beide Pumpen werden automatisch angefordert.";
+    textMsg += "\nBitte Pumpenbetrieb umgehend überprüfen.";
+    htmlMsg = "<pre>" + textMsg + "</pre>";
+    executeSendMail = true;
+    return;
+  }
+  if (alarmStateOld == 6 && (alarmState == 5 || alarmState == 4))
+  {
+    subject = subjectAddon + "Pegel Zehentner – ";
+    subject += alarmState == 5 ? "Rückgang auf Alarmstufe 5" : "Rückgang auf Warnstufe 4";
+    htmlMsg = textMsg = subject;
+    executeSendMail = true;
+    return;
   }
   if (alarmStateOld > 0)
   { // alarmStateOld == 0 means, it is the first run / dont send mail at the first run

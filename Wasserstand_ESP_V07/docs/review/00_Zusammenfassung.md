@@ -1,5 +1,9 @@
 # Review der Wasserstandsüberwachung ESP32 V07
 
+**Umsetzung 01.01.2027 · Review 00–02.** Die bestätigten Änderungen aus A01 und S01–S12 sind im lokalen Arbeitsstand berücksichtigt. S03/S05 bleiben Bedienhinweise, S10 behält das bisherige Verhalten. Die optionalen Erweiterungen LED und WhatsApp bei Zeitablauf sind nicht enthalten. Z03 und Z05 bleiben bis zur Besprechung von 03 zurückgestellt. Beide Profile wurden kompiliert und mit lokalen Tests geprüft. Kein Upload oder Anlagenversuch.
+
+## Ursprüngliche Prüfung
+
 Stand 29.12.2026 · Statische Prüfung des vorliegenden Arbeitsstands
 
 > **Nachtrag zu Z01 und Q03.** Die folgenden Befunde und Zeilennummern beschreiben den ursprünglichen Prüfstand des Codes. Die Firmware startet den WLAN-Aufbau inzwischen nach der ersten Pumpenausgabe und verwendet einen Hostnamen ohne festen Kopierpuffer. Der [Betriebsablauf](../Systembetrieb_und_Diagnose.md#wlan-verbindung) ist aktualisiert. Der Anlagentest steht aus.
@@ -21,17 +25,17 @@ Stand 29.12.2026 · Statische Prüfung des vorliegenden Arbeitsstands
 | P0 | Auslöser | Ergebnis und Einschränkung |
 |---|---|---|
 | Z01 | Start ohne WLAN | Neustart vor lokaler Pumpeninitialisierung. Verbindungsverlust im laufenden Betrieb hat einen anderen Pfad. |
-| S01 | Handbetrieb mit beiden Befehlen aus | Vorrang vor Pumpentest und Automatik auch bei Stufe 6 bestätigt. Geplant ist die Rückkehr zur Automatik 60 Minuten nach Aktivierung oder letztem manuellen Pumpenbefehl. |
-| S02 | Tagesprüfung bei laufenden Pumpen | Für später vorgesehen. Läuft mindestens eine Pumpe, entfällt die Prüfung. Erst zum nächsten regulären Termin nach Ende des Pumpbetriebs wieder prüfen. |
+| S01 | Handbetrieb mit beiden Befehlen aus | Vorrang vor Pumpentest und Automatik auch bei Stufe 6 bestätigt. Rückkehr zur Automatik 60 Minuten nach Aktivierung oder letztem manuellen Pumpenbefehl. |
+| S02 | Tagesprüfung bei laufenden Pumpen | Läuft mindestens eine Pumpe, entfällt die Prüfung. Erst zum nächsten regulären Termin nach Ende des Pumpbetriebs wieder prüfen. |
 | S03 | Simulation bei angeschlossener Anlage | Die Relais-Eingänge können laut Betreiber bei vorhandener Beschaltung ohne elektrische Folgen als Ausgänge arbeiten. Simulierte Sensorwerte beeinflussen weiterhin die realen Pumpenbefehle. |
-| S04 | Unbrauchbarer Analogwert und inkonsistente Kontakte | Bei einem fehlerhaft niedrigen Analogwert und fehlendem AH löst AHH allein keinen Pumpenstart aus. Künftig soll AHH allein in der Automatik einen Pumpenstart auslösen können. |
+| S04 | Unbrauchbarer Analogwert und inkonsistente Kontakte | AHH allein löst in der Automatik Stufe 5 aus, auch bei inaktivem AH. |
 
 ## Weitere entscheidende Ergebnisse
 
 - Die Modulaufteilung erleichtert die Prüfung. Gemeinsame globale Zustände und synchrone Kommunikation vor der Ausgabe erschweren verbindliche Reaktionszeiten. Zwischen zwei vollständigen Mittelwerten liegen im Livebetrieb mindestens 60,6 Sekunden. Der Betreiber akzeptiert die Verzögerung durch die Mittelwertbildung.
-- Bei Stufe 5 soll B nach fünf Minuten ohne Pegelrückgang zuschalten. Jeder gemessene Rückgang startet die Frist neu. Bei Stufe 6 sofort beide Pumpen anfordern (S07).
-- Aktuell kann die Meldung bei Stufe 6 fehlen. Künftig gilt bei jedem Eintritt in Stufe 6 und beim Start mit Stufe 6 einmalig Höchstalarm (S08). Zu beheben (Z05) ist der Ausfall des WhatsApp-Versuchs bei Fehlern der SMTP-Verbindung oder Anmeldung.
-- Der Entwicklungsschalter deleteSetupFile ist vertauscht. Aktuell löscht 0 die setup.ini, vorgesehen ist 1 (Z03). Laufzeitzähler und POST sollen künftig die endgültigen GPIO-Schaltbefehle verwenden (S09).
+- Bei Stufe 5 schaltet B nach fünf Minuten ohne Pegelrückgang zu. Jeder gemessene Rückgang startet die Frist neu. Bei Stufe 6 sofort beide Pumpen anfordern (S07).
+- Im Live-Profil gilt bei jedem Eintritt in Stufe 6 und beim Start mit Stufe 6 einmalig Höchstalarm (S08). Zu beheben (Z05) ist der Ausfall des WhatsApp-Versuchs bei Fehlern der SMTP-Verbindung oder Anmeldung.
+- Der Entwicklungsschalter deleteSetupFile ist vertauscht. Aktuell löscht 0 die setup.ini, vorgesehen ist 1 (Z03). Laufzeitzähler und POST verwenden die letzten GPIO-Schaltbefehle (S09).
 
 **Empfehlung:** Zuerst Reaktionsfristen, Wartungssperren, Sensorersatz und Wiederanlauf festlegen. Danach lokale Steuerung vom Netzwerk unabhängig machen und die Betriebsarten anhand der endgültigen GPIO-Befehle prüfen.
 

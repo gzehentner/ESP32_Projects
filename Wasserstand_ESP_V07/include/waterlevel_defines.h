@@ -322,6 +322,7 @@ const int maxValue = 500; // measurement range: 000cm to 500cm --> maxValue=500
 /*=================================================================*/
 /* Parameter for checkPump */
 /*=================================================================*/
+#define MANUAL_TIMEOUT_MINUTES 60UL
 #define DAILY_PUMP_RUN_TIME 5000          // how long has the pump to be switched on? (milliseconds)
 extern unsigned long dailyPumpRunTime;
 

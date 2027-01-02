@@ -41,6 +41,9 @@ struct PumpControl
 
 //*******************************************************************************
 
+unsigned long manualRemaining();
+void manualCommand(int command);
+void refreshManualControl(PumpControl &control);
 void measureOperatingTime(PumpStatus &pumpStatus, PumpControl &pumpControl);
 void controlPump(PumpControl &pumpControl);
 void selectPump(PumpStatus &pumpStatus, PumpControl &pumpControl);

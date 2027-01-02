@@ -828,9 +828,7 @@ void setup(void)
 void loop(void)
 {
 
-  pumpControl.manualPumpControl = manualPumpControl;
-  pumpControl.manPump1Enabled = manPump1Enabled;
-  pumpControl.manPump2Enabled = manPump2Enabled;
+  refreshManualControl(pumpControl);
 
 
 
@@ -948,14 +946,15 @@ void loop(void)
   calculateWorstCaseAlarmState();
 
 #if isLiveSystem == 1
-  prepareSendMail();
+  const bool alarmOnline = wifiReady();
+  prepareSendMail(alarmOnline);
 
   // **************************************************************************************************
   // **************************************************************************************************
   /* Send Email reusing session   */
   // **************************************************************************************************
 
-  if (executeSendMail && wifiReady())
+  if (executeSendMail && alarmOnline)
   {
     SMTP_Message message;
 
@@ -1125,11 +1124,13 @@ void loop(void)
   }
 
 
+  refreshManualControl(pumpControl);
+  controlPump(pumpControl);
   checkDailyTrigger(pumpStatus, pumpControl, triggerCheckPump);
   checkPump(pumpStatus, pumpControl, triggerCheckPump, dailyPumpRunTime);
-  controlPump(pumpControl);
   measureOperatingTime(pumpStatus, pumpControl);
   selectPump(pumpStatus, pumpControl);
+  refreshManualControl(pumpControl);
   manualPumpOperation(pumpControl);
 #if isLiveSystem == 0
   reportPumpChanges();
@@ -1246,8 +1247,8 @@ void loop(void)
             WaterLevelData data;
             memcpy(&data, msgData, sizeof(WaterLevelData));
             Serial.print(F("  -> WaterLevel: "));
-            Serial.print(data.level_mm);
-            Serial.print(F("mm, Alarm="));
+            Serial.print(data.level_cm);
+            Serial.print(F("cm, Alarm="));
             Serial.println(data.alarm_state);
           }
           break;
@@ -1260,20 +1261,20 @@ void loop(void)
   }
   
   // Eigene Daten periodisch senden
-  if (seconds_since_startup - lastSerialLinkSend >= serialLinkInterval) {
+  if (valueStable && seconds_since_startup - lastSerialLinkSend >= serialLinkInterval) {
     lastSerialLinkSend = seconds_since_startup;
     
     // Wasserstand-Daten zusammenstellen und senden
     WaterLevelData wlData;
-    wlData.level_mm = myValueFilteredAct;
+    wlData.level_cm = myValueFilteredAct;
     wlData.adc_value = myAdcFilteredAct;
     wlData.alarm_state = alarmState;
     wlData.timestamp = seconds_since_startup;
     
     if (serialLink.sendWaterLevel(wlData)) {
       // Serial.print(F("SerialLink TX: WaterLevel "));
-      // Serial.print(wlData.level_mm);
-      // Serial.println(F("mm sent"));
+      // Serial.print(wlData.level_cm);
+      // Serial.println(F("cm sent"));
     }
     
     // Statistik ausgeben (alle 60 Sekunden)

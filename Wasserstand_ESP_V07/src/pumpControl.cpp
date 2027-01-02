@@ -21,6 +21,46 @@
 
 // variables and constants
 
+int manualPumpControl = 0;
+int manPump1Enabled = 0;
+int manPump2Enabled = 0;
+static unsigned long manualSince = 0;
+
+unsigned long manualRemaining()
+{
+  if (!manualPumpControl) return 0;
+  const unsigned long elapsed = millis() - manualSince;
+  const unsigned long limit = MANUAL_TIMEOUT_MINUTES * 60000UL;
+  if (elapsed < limit) return limit - elapsed;
+  manualPumpControl = manPump1Enabled = manPump2Enabled = 0;
+  return 0;
+}
+
+void refreshManualControl(PumpControl &control)
+{
+  manualRemaining();
+  control.manualPumpControl = manualPumpControl;
+  control.manPump1Enabled = manPump1Enabled;
+  control.manPump2Enabled = manPump2Enabled;
+}
+
+void manualCommand(int command)
+{
+    manualRemaining();
+    if (command == 20)
+    {
+        manualPumpControl = !manualPumpControl;
+        manPump1Enabled = manPump2Enabled = 0;
+    }
+    else if (manualPumpControl && (command == 21 || command == 22))
+    {
+        int &pump = command == 21 ? manPump1Enabled : manPump2Enabled;
+        pump = !pump;
+    }
+    else return;
+    manualSince = millis();
+}
+
 // nightly check
 // global: merkt sich den letzten ausgelösten Tag (day of year)
 int lastTriggeredYDay = -1;
@@ -56,13 +96,13 @@ void measureOperatingTime(PumpStatus &pumpStatus, PumpControl &pumpControl)
 
         opTime_previousMillis_mea = opTime_millisNow_mea;
 
-        if (pumpControl.pump1_op == 1)
+        if (lastPumpOutputs().pump1)
         {
             // in case of pump A is running, add actual runtime to operationTime (millis * timUnit_opTime)
             pumpStatus.pump1_operationTime += opTime_millisDiff_mea / timeUnit_opTime;
         }
 
-        if (pumpControl.pump2_op == 1)
+        if (lastPumpOutputs().pump2)
         {
             // in case of pump B is running, add actual runtime to operationTime (millis * timUnit_opTime)
             pumpStatus.pump2_operationTime += opTime_millisDiff_mea / timeUnit_opTime;
@@ -75,48 +115,35 @@ void controlPump(PumpControl &pumpControl)
 {
     //*******************************************************************************
 
-    // local variables
-    unsigned long start2ndPump_millisNow;
-    unsigned long start2ndPumpNow = 0;
-    static unsigned long startPumpA_millis = 0;
+    static unsigned long observedSince = 0;
+    static int previousLevel = 0;
+    const unsigned long now = millis();
+    const bool falling = myValueFilteredAct < previousLevel;
+    previousLevel = myValueFilteredAct;
 
-    start2ndPump_millisNow = millis();
+    // Begin a fresh observation after each drop or return from manual mode.
+    static bool wasManual = false;
+    if (!pumpControl.pumpA_op || pumpControl.manualPumpControl || wasManual || falling)
+        observedSince = now;
+    wasManual = pumpControl.manualPumpControl;
 
-    // if A is running and B not we generate a start pulse for B after timeToSecondPump
-    //  pulse is blocked when B is already running
-    if ((((start2ndPump_millisNow - startPumpA_millis) / timeUnit_opTime) > timeToSecondPump) && (pumpControl.pumpA_op == 1) && (pumpControl.pumpB_op == 0))
-    {
-        start2ndPumpNow = 1;
-    }
-
-    // if waterlevel comes over bodenplatte start both pumps immediately
     if (alarmState >= 6)
     {
         pumpControl.pumpA_op = 1;
         pumpControl.pumpB_op = 1;
     }
-    // if waterlevel too high and pumpA not running -> start first pump
-    if ((alarmState >= 5) && (pumpControl.pumpA_op == 0))
+    else if (alarmState == 5)
     {
         pumpControl.pumpA_op = 1;
-    }
-    // if after the timeout we are still at alarmState 5, start second pump
-    else if ((alarmState >= 5) && (start2ndPumpNow == 1))
-    {
-        pumpControl.pumpB_op = 1;
-        start2ndPumpNow = 0; // only a pulse
+        if ((now - observedSince) / timeUnit_opTime >= timeToSecondPump)
+            pumpControl.pumpB_op = 1;
     }
     else if (alarmState <= 3)
-    { // waterlevel back to normal -> stop both pumps
+    {
         pumpControl.pumpA_op = 0;
         pumpControl.pumpB_op = 0;
     }
-
-    // remember time, wenn pumpA is started
-    if (pumpControl.pumpA_op == 0)
-    {
-        startPumpA_millis = millis();
-    }
+    // Stage 4 holds both requests.
 }
 
 /*=================================================================*/
@@ -145,6 +172,14 @@ unsigned long dailyPumpRunTime)
     unsigned long millisDiff;
     static int pumpCheckPause = 0; 
 
+    // The calendar slot is already consumed. Never interrupt pumping for a test.
+    const auto &out = lastPumpOutputs();
+    if (pumpControl.pumpA_op || pumpControl.pumpB_op || pumpControl.manualPumpControl ||
+        (triggerCheckPump && (out.pump1 || out.pump2)))
+    {
+        pumpControl.checkPump1 = pumpControl.checkPump2 = pumpCheckPause = 0;
+        return;
+    }
     if (triggerCheckPump == 1) {
         Serial.println("trigger check pump");
 

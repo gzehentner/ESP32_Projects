@@ -104,7 +104,7 @@ void loop() {
             switch(msgType) {
                 case SL_MSG_WATERLEVEL:
                     WaterLevelData* wlData = (WaterLevelData*)msgData;
-                    Serial.printf("Wasserstand: %d mm\n", wlData->level_mm);
+                    Serial.printf("Wasserstand: %d cm\n", wlData->level_cm);
                     // Hier weitere Verarbeitung, z.B. auf Webseite anzeigen
                     break;
                     
@@ -156,8 +156,8 @@ SerialLink bereit:
 
 Waiting for data from sender...
 
-[2024-01-15 10:30:45] Received WATERLEVEL: 1234 mm, ADC: 2048
-[2024-01-15 10:30:50] Received WATERLEVEL: 1235 mm, ADC: 2049
+[2024-01-15 10:30:45] Received WATERLEVEL: 123 cm, ADC: 2048
+[2024-01-15 10:30:50] Received WATERLEVEL: 124 cm, ADC: 2049
 ```
 
 ## Troubleshooting
@@ -252,7 +252,7 @@ void handleSerialLink() {
         if (serialLink.receiveMessage(msgType, msgData, msgLength)) {
             if (msgType == SL_MSG_WATERLEVEL) {
                 WaterLevelData* data = (WaterLevelData*)msgData;
-                currentWaterLevel = String(data->level_mm) + " mm";
+                currentWaterLevel = String(data->level_cm) + " cm";
             }
         }
     }
@@ -294,7 +294,7 @@ void logToSD(WaterLevelData* data) {
     if (file) {
         file.printf("%lu,%d,%d,%d\n", 
                     data->timestamp, 
-                    data->level_mm, 
+                    data->level_cm,
                     data->adc_value, 
                     data->alarm_state);
         file.close();

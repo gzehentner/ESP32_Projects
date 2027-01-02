@@ -1,12 +1,14 @@
 # 02 · Steuerungslogik und funktionale Risiken
 
+**Stand 01.01.2027.** Die ursprünglichen Befunde mit ihren damaligen Zeilennummern dienen als Vergleich. Der lokale Firmwarestand enthält die bestätigten Änderungen. Die [Pumpendokumentation](../Pumpenausgaenge_GPIO32_GPIO33.md) beschreibt den aktuellen Ablauf. Prüfstand und echte Zustellung sind noch offen.
+
 Die Analyse folgt dem Signalweg im Live-Build (`platformio.ini:33–37`). Erst danach wurden die Aussagen in den bestehenden Dokumenten geprüft. Die Beispiele sind statisch hergeleitete Kontrollflüsse. Alle Testvorschläge verwenden virtuelle Zeit, simulierte Eingaben, aufgezeichnete GPIO-Befehle und lokale Versandattrappen. Eine 1 bezeichnet den Softwarebefehl. Relaispolarität, Verdrahtung, Förderleistung und externe Verriegelungen sind ungeprüft.
 
 | Gesamtstufe | Automatik A/B | Einschränkung |
 |---|---|---|
 | 2 oder 3 | 0/0 | Löscht die bisherige Anforderung |
 | 4 | unverändert | Zustand vor dem Eintritt entscheidet |
-| 5 | A an, B nach Zeit oder bereits an | Zeit zählt auch während Stufe 4 bei laufendem A |
+| 5 | A an, B nach fünf Minuten ohne Pegelrückgang oder bereits an | Jeder Rückgang startet die Frist neu |
 | 6 | 1/1 | Nur vom Analogpfad erreichbar |
 
 Grundlage sind `src/EvaluateSensor.cpp:186–317`, `src/pumpControl.cpp:72–118,273–335` und `src/Wasserstand_V7.cpp:1038–1043`. Nach der Zuordnung A/B zu 1/2 entscheidet die Reihenfolge Handbetrieb, aktiver Pumpentest, Automatik über die Ausgänge. Die Testpause lässt die Automatik durch. Das Maximum der beiden Sensorstufen schützt vor einem einzelnen zu niedrigen Wert, soweit der andere Pfad die benötigte Stufe erreichen kann.
@@ -15,9 +17,9 @@ Grundlage sind `src/EvaluateSensor.cpp:186–317`, `src/pumpControl.cpp:72–118
 
 **Priorität geklärt. Der aktive Handbetrieb übersteuert alle anderen Pumpenbefehle, auch beim Pumpentest und bei Stufe 6.**
 
-`src/server.cpp:102–104,1052–1110` (`handleCommand`), `src/Wasserstand_V7.cpp:743–745` (`loop`), `src/pumpControl.cpp:273–292` (`manualPumpOperation`). Beim Aktivieren sind beide Handwerte zunächst null. Nach Übernahme in die Schleife verdrängen sie auch A/B = 1/1. Bricht die Bedienverbindung ab, gibt es keine zeitliche Rücknahme. Bei steigender Flut kann die automatische Förderung vollständig ausbleiben. Die Priorität ist in `docs/Pumpenausgaenge_GPIO32_GPIO33.md:33–49` ausdrücklich beschrieben.
+`src/server.cpp:102–104,1052–1110` (`handleCommand`), `src/Wasserstand_V7.cpp:743–745` (`loop`), `src/pumpControl.cpp:273–292` (`manualPumpOperation`). Beim Aktivieren sind beide Handwerte zunächst null. Nach Übernahme in die Schleife verdrängen sie auch A/B = 1/1. Im ursprünglichen Stand gab es keine zeitliche Rücknahme. Bei steigender Flut kann die automatische Förderung vollständig ausbleiben. Die Priorität ist in `docs/Pumpenausgaenge_GPIO32_GPIO33.md:33–49` ausdrücklich beschrieben.
 
-**Geplantes Verhalten.** Der ESP überwacht eine gemeinsame Frist für beide Pumpen. Die Dauer ist in `waterlevel_defines.h` einstellbar und beträgt standardmäßig 60 Minuten. Die Zeitmessung erfolgt lokal mit `millis()` und überlaufsicherer Differenzbildung, unabhängig von Browser, WLAN und Zeitsynchronisation.
+**Umgesetzt.** Der ESP überwacht eine gemeinsame Frist für beide Pumpen. Die Dauer ist in `waterlevel_defines.h` einstellbar und beträgt standardmäßig 60 Minuten. Die Zeitmessung erfolgt lokal mit `millis()` und überlaufsicherer Differenzbildung, unabhängig von Browser, WLAN und Zeitsynchronisation.
 
 - Einschalten des Handbetriebs startet die Frist. Jeder angenommene manuelle Schaltbefehl für Pumpe 1 oder 2 startet sie erneut. Seitenaufrufe und Statusabfragen verlängern sie nicht.
 - Beim manuellen Beenden oder beim Ablauf beide Handfreigaben löschen und die reguläre Steuerung unmittelbar neu auswerten. Nach einem Neustart in Automatik beginnen.
@@ -32,7 +34,7 @@ Grundlage sind `src/EvaluateSensor.cpp:186–317`, `src/pumpControl.cpp:72–118
 
 `src/pumpControl.cpp:134–199,254–269,281–292` (`checkPump`, `checkDailyTrigger`, `manualPumpOperation`), `include/waterlevel_defines.h:325`. Bei Stufe 6 um 01:00 werden ohne Handbetrieb aus 1/1 nacheinander 1/0, 1/1 in der Pause und 0/1. Die aktiven Phasen enden erst nach jeweils mehr als 5 s und einem weiteren Schleifendurchlauf zur Auswertung. Bei Stufe 5 kann der Test die bereits laufende Hauptpumpe durch die andere ersetzen. Wenn diese ausfällt, entfällt zeitweise die gesamte Förderung.
 
-**Für später.** Läuft zum Prüftermin mindestens eine Pumpe, entfällt die Tagesprüfung für diesen Tag. Die Steuerung holt sie beim Abschalten der letzten Pumpe nicht nach. Erst beim nächsten regulären Prüftermin nach Ende des Pumpbetriebs findet die Tagesprüfung wieder statt.
+**Umgesetzt.** Bei Handbetrieb und automatischer Anforderung entfällt die Prüfung ebenfalls. Ein laufender Test wird in diesen Fällen abgebrochen. Läuft zum Prüftermin mindestens eine Pumpe, entfällt die Tagesprüfung für diesen Tag. Die Steuerung holt sie beim Abschalten der letzten Pumpe nicht nach. Erst beim nächsten regulären Prüftermin nach Ende des Pumpbetriebs findet die Tagesprüfung wieder statt.
 
 **Test.** Stufe 6 vor und während jeder Phase setzen und lückenlos beide Ausgangsbefehle prüfen. Zusätzlich bei Stufe 5 beide Zuordnungen testen. Ein Reset innerhalb der Triggerminute setzt den Tagesspeicher zurück (`src/pumpControl.cpp:24`) und kann bei rechtzeitiger Zeitsynchronisation erneut auslösen.
 
@@ -50,7 +52,7 @@ Grundlage sind `src/EvaluateSensor.cpp:186–317`, `src/pumpControl.cpp:72–118
 
 `src/Wasserstand_V7.cpp:581–596` (`setup`), `src/NoiascaCurrentLoop.cpp:89–92,161–172` (`getValueUnfiltered`), `src/EvaluateSensor.cpp:105–127,192–217,306–317` (`Current2Waterlevel`, `SetAlarmState_from_relais`, `calculateWorstCaseAlarmState`). Eine fehlgeschlagene ADC-Initialisierung wird protokolliert, aber kein Gültigkeitszustand weitergegeben. Liefert der ADC dauerhaft 0, wird der berechnete negative Pegel auf 0 begrenzt und nach dem Filterfenster als stabil behandelt. Bei AHH = 0, AH = 1 und AL = 1 ergibt der Relaispfad nur 3. Zusammen stoppen beide Anforderungen trotz aktivem AHH. Bei AH = 0 und AHH = 0 greift dagegen weiterhin Stufe 5. Umgekehrt kann ein dauerhaft zu hoher Rohwert den Maximalalarm festhalten.
 
-**Für später.** In der Automatik soll AHH allein einen Pumpenstart auslösen können, auch wenn AH inaktiv ist und der Analogwert fehlerhaft niedrig bleibt. Der Handbetrieb behält Vorrang (S01).
+**Umgesetzt.** In der Automatik kann AHH allein einen Pumpenstart auslösen, auch wenn AH inaktiv ist und der Analogwert fehlerhaft niedrig bleibt. Der Handbetrieb behält Vorrang (S01).
 
 **Vorschlag und Test.** Rohwert, Alter, Initialisierungsstatus und Kontaktplausibilität vor der Fusion bewerten. Zulässige Kombinationen und Rückfallbetrieb mit dem Anlagenverantwortlichen festlegen. Alle acht Kontaktmuster mit gültigem Pegel, Unterbereich, Überbereich und fehlendem Messwert kombinieren. Störung und Stellentscheidung separat prüfen.
 
@@ -68,13 +70,13 @@ Grundlage sind `src/EvaluateSensor.cpp:186–317`, `src/pumpControl.cpp:72–118
 
 `src/EvaluateSensor.cpp:230–276,306–317,363–388` (`SetAlarmState_from_level`, `calculateWorstCaseAlarmState`, `prepareSendMail`), `include/waterlevel_defines.h:269–277`. Bei bisheriger Analogstufe 6 und 190 cm scheitern die beiden Prüfungen auf Stufe 5 am alten Zustand (weder kleiner noch gleich 5). Es folgt 4, beim nächsten Aufruf mit unverändertem Wert 5. Bei Relaisstufe ≤ 4 entstehen Warnung und erneuter Alarm. Die Pumpen bleiben dabei an. Bei Relaisstufe 5 maskiert die Maximumsbildung den Zwischenzustand.
 
-**Beschlossen, Umsetzung offen.** In `SetAlarmState_from_level()` nur die Haltebedingung von `alarmStateLevel == 5` auf `alarmStateLevel >= 5` ändern. Die Hysterese bleibt bei 2 cm. Aus 6 die Werte 194, 193, 190, 185, 184 und 183 cm jeweils zweimal auswerten. Bei 190 cm muss die Folge nach Korrektur 5, 5 ergeben.
+**Umgesetzt.** In `SetAlarmState_from_level()` nur die Haltebedingung von `alarmStateLevel == 5` auf `alarmStateLevel >= 5` ändern. Die Hysterese bleibt bei 2 cm. Aus 6 die Werte 194, 193, 190, 185, 184 und 183 cm jeweils zweimal auswerten. Bei 190 cm muss die Folge nach Korrektur 5, 5 ergeben.
 
 ## S07 · Zusatzpumpe B einschalten, wenn A den Pegel nicht senkt
 
-**P1 · Aktuelles Verhalten.** Bei anhaltender Stufe 5 entscheidet bisher nur die Zeit. Der Code prüft auf mehr als fünf volle Minuten. Deshalb fordert die Automatik B erst nach sechs Minuten an, selbst wenn der Pegel bereits sinkt.
+**P1 · Ursprüngliches Verhalten.** Bei anhaltender Stufe 5 entscheidet bisher nur die Zeit. Der Code prüft auf mehr als fünf volle Minuten. Deshalb fordert die Automatik B erst nach sechs Minuten an, selbst wenn der Pegel bereits sinkt.
 
-**Gewünschtes Verhalten.** Pumpe A muss den Pegel senken. Ein gleichbleibender Pegel reicht nicht aus. Die Beobachtungszeit beginnt mit dem Einschalten von A. Jeder gemessene Pegelrückgang startet die fünf Minuten im Minutenraster neu.
+**Umgesetzt.** Pumpe A muss den Pegel senken. Ein gleichbleibender Pegel reicht nicht aus. Die Beobachtungszeit beginnt mit dem Einschalten von A. Jeder gemessene Pegelrückgang startet die fünf Minuten im Minutenraster neu.
 
 | Situation bei laufender A und ausgeschalteter B | Reaktion der Automatik |
 |---|---|
@@ -83,11 +85,13 @@ Grundlage sind `src/EvaluateSensor.cpp:186–317`, `src/pumpControl.cpp:72–118
 | Stufe 5, fünf volle Minuten ohne Pegelrückgang | B zuschalten. |
 | Stufe 6, auch schon nach zwei Minuten oder beim Neustart | Sofort beide Pumpen anfordern. |
 
+**Messgrundlage.** Jede Abnahme des gefilterten Zentimeterwerts gegenüber dem vorigen Wert setzt die Frist zurück. Ohne neuen Messwert läuft sie weiter. Nach Handbetrieb beginnt für eine noch nicht angeforderte B eine neue Frist. Im Entwicklungsprofil beträgt sie zehn Sekunden.
+
 **Beispiel.** A startet bei 190 cm. Nach fünf Minuten bleibt B bei 188 cm aus. Bei 190 oder 192 cm schaltet B zu. In allen drei Fällen liegt weiterhin Stufe 5 vor. Die Alarmstufe allein reicht für diese Entscheidung also nicht aus.
 
 **Beispiel für einen späteren Stillstand.** A startet um 12:00 Uhr bei 190 cm. Um 12:03 Uhr sinkt der Pegel auf 188 cm und bleibt dort. B startet um 12:08 Uhr. Ein weiterer Rückgang um 12:06 Uhr würde den frühesten Start in Stufe 5 auf 12:11 Uhr verschieben.
 
-**Wenige Schaltzyklen.** Vorschlag für die Abschaltung von B bleibt die bisherige Regel. Nach dem Zuschalten laufen beide Pumpen in Stufe 5 und 4 weiter. Erst bei Stufe 3 oder darunter schaltet die Automatik beide aus.
+**Wenige Schaltzyklen.** Die bisherige Abschaltregel bleibt erhalten. Nach dem Zuschalten laufen beide Pumpen in Stufe 5 und 4 weiter. Erst bei Stufe 3 oder darunter schaltet die Automatik beide aus.
 
 [Zeitberechnung](../../src/pumpControl.cpp#L72) · [Zeitvorgaben](../../include/waterlevel_defines.h#L307)
 
@@ -95,7 +99,7 @@ Grundlage sind `src/EvaluateSensor.cpp:186–317`, `src/pumpControl.cpp:72–118
 
 **P1 · Fehler bei der Auswahl der Meldung.** Für Stufe 6 gibt es bisher keinen eigenen Meldungstext. Bei einem direkten Sprung von 3 auf 6 kann die Nachricht ganz ausbleiben. Bei 3 → 5 → 6 in aufeinanderfolgenden Durchläufen kann stattdessen der Alarm für Stufe 5 zweimal versendet werden. Der alte Sendeauftrag bleibt aktiv. So kann auch bei 3 → 4 → 2 die Warnung für Stufe 4 erneut erscheinen.
 
-**Beschlossen für E-Mail und WhatsApp**
+**Umgesetzt für E-Mail und WhatsApp.** Bei fehlendem WLAN bleibt ein anstehender Höchstalarm bis zur Verbindung vorgemerkt, solange Stufe 6 besteht. Die SMTP-Abhängigkeit Z05 bleibt offen.
 
 | Ereignis | Gewünschte Meldung |
 |---|---|
@@ -122,14 +126,14 @@ Grundlage sind `src/EvaluateSensor.cpp:186–317`, `src/pumpControl.cpp:72–118
 
 ## S09 · Laufzeitzähler und Webserver können den falschen Pumpenzustand zeigen
 
-**P2 · Falsche Datenquelle.** Beide verwenden die Anforderung der Automatik. Handbetrieb und Pumpentest können den Schaltbefehl danach noch ändern.
+**P2 · Frühere Datenquelle.** Beide verwenden die Anforderung der Automatik. Handbetrieb und Pumpentest können den Schaltbefehl danach noch ändern.
 
 | Beispiel | Befehl am Ausgang | Was Zähler und Webserver derzeit melden |
 |---|---|---|
 | Stufe 6, beide Pumpen von Hand ausgeschaltet | Beide aus | Beide Zähler laufen weiter, beide Pumpen erscheinen als eingeschaltet. |
 | Stufe 2, Pumpe 1 von Hand eingeschaltet | Pumpe 1 ein | Der Zähler für Pumpe 1 steht, der Webserver zeigt sie als ausgeschaltet. |
 
-**Beschlossen.** Für Laufzeiten und Datenübertragung (POST) die letzten Schaltbefehle für GPIO32 und GPIO33 aus `lastPumpOutputs()` verwenden. Das zeigt, was der ESP geschaltet hat. Ob der Motor läuft, kann er ohne Rückmeldung nicht erkennen.
+**Umgesetzt.** Für Laufzeiten und Datenübertragung (POST) die letzten Schaltbefehle für GPIO32 und GPIO33 aus `lastPumpOutputs()` verwenden. Das zeigt, was der ESP geschaltet hat. Ob der Motor läuft, kann er ohne Rückmeldung nicht erkennen.
 
 Zählintervalle, Pumpenwechsel, Speicherung und POST-Format bleiben unverändert. Kurze Einsätze zwischen zwei Zählungen können weiterhin fehlen. Bei mehr als 20 Zeiteinheiten Unterschied darf die Hauptpumpe auch während der Förderung wechseln.
 
@@ -158,7 +162,7 @@ Bei einem Neustart auf Stufe 5 fordert die Automatik A wieder an. Die Wartezeit 
 
 **P1 · Fehler im Betreff.** Beim Testversand setzt die Software den Zusatz „Übung - “. Nach dem Test bleibt er bis zum Neustart erhalten. So können die regulären Empfänger einen echten Alarm für eine Übung halten.
 
-**Beschlossen · Umsetzung offen (T07).** Den Betreff für jede Nachricht aus dem aktuellen Betriebsmodus neu bilden. Den Testversand einen Durchlauf lang aktivieren, dann Testversand und Simulation beenden. Beim nächsten Alarm müssen die regulären Empfänger eine E-Mail ohne „Übung“ erhalten.
+**Umgesetzt · Prüfung (T07).** Den Betreff für jede Nachricht aus dem aktuellen Betriebsmodus neu bilden. Den Testversand einen Durchlauf lang aktivieren, dann Testversand und Simulation beenden. Beim nächsten Alarm müssen die regulären Empfänger eine E-Mail ohne „Übung“ erhalten.
 
 [Betreff erstellen](../../src/EvaluateSensor.cpp#L348) · [Versand](../../src/Wasserstand_V7.cpp#L958)
 
@@ -166,12 +170,12 @@ Bei einem Neustart auf Stufe 5 fordert die Automatik A wieder an. Die Wartezeit 
 
 **P2 · Anzeigefehler.** Selbst bei niedrigem Wasserstand zeigt die Rohdatenansicht einen aktiven Höchstkontakt. Die Software liest AHHH nicht ein. Der Anzeigewert bleibt deshalb auf 0, was die Webseite als „aktiv“ deutet. Die Anzeige allein schaltet keine Pumpe ein.
 
-**Beschlossen · Umsetzung offen (T02).** AHHH im Realbetrieb als „nicht verfügbar“ anzeigen. In der Simulation den getrennten Wert `simVal_AHHH` ausdrücklich als simuliert kennzeichnen. Beide Ansichten bei niedrigem und hohem Pegel prüfen.
+**Umgesetzt · Prüfung (T02).** AHHH im Realbetrieb als „nicht verfügbar“ anzeigen. In der Simulation den getrennten Wert `simVal_AHHH` ausdrücklich als simuliert kennzeichnen. Beide Ansichten bei niedrigem und hohem Pegel prüfen.
 
 [Rohdatenanzeige](../../src/server.cpp#L241) · [Relaisauswertung](../../src/EvaluateSensor.cpp#L186) · [Simulation](../../src/EvaluateSensor.cpp#L422)
 
 ## Abgleich mit den Betriebsunterlagen
 
 - [Pumpenausgänge](../Pumpenausgaenge_GPIO32_GPIO33.md) beschreibt den Vorrang des Handbetriebs und das Verhalten bei Stufe 4. Für die Wartezeit von B gelten die Unterschiede zwischen Live- und Entwicklungsprofil aus S07.
-- [Alarmierung](../Alarmierung_und_Benachrichtigung.md) beschreibt die bisherige Unterdrückung der ersten Nachricht. Die geplante Ausnahme für Stufe 6 steht in S08.
+- [Alarmierung](../Alarmierung_und_Benachrichtigung.md) beschreibt die bisherige Unterdrückung der ersten Nachricht. Die Ausnahme für Stufe 6 steht in S08.
 - [Test und Simulation](../Test_und_Simulation.md) erläutert, wie simulierte Werte die realen Ausgänge beeinflussen. Die Prüffälle aus S07 bis S12 stehen in der [Testmatrix](06_Testmatrix.md).

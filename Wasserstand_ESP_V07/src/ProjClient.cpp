@@ -162,11 +162,11 @@ const char *root_ca_chain =
     strcat(message, val);
 
     strcat(message, "&pump1_op=");
-    itoa(pumpControl.pump1_op, val, 10);
+    itoa(lastPumpOutputs().pump1, val, 10);
     strcat(message, val);
 
     strcat(message, "&pump2_op=");
-    itoa(pumpControl.pump2_op, val, 10);
+    itoa(lastPumpOutputs().pump2, val, 10);
     strcat(message, val);
 
     strcat(message, "&epochTime=");

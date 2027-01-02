@@ -23,13 +23,17 @@ Die folgenden Versandregeln gelten für das Live-Profil. Im Dev-Profil
 bleiben die lokale Alarmauswertung und die Pumpensteuerung aktiv.
 Die Firmware verschickt dort weder E-Mails noch WhatsApp-Nachrichten.
 
-Benachrichtigungen werden nur bei einem Zustandswechsel vorbereitet. Beim
-ersten Programmdurchlauf wird bewusst keine Nachricht versendet.
+Beim Start wird nur für Stufe 6 eine Meldung vorbereitet. Fehlt WLAN,
+bleibt der Höchstalarm bis zur Verbindung vorgemerkt, solange Stufe 6
+weiter besteht. Ein unveränderter Zustand löst keine Wiederholung aus.
+Im Handbetrieb warnt der Text vor der übersteuerten Automatik.
 
 Die derzeit vorgesehenen Übergänge sind:
 
 | Änderung | Benachrichtigung |
 | --- | --- |
+| Wechsel auf 6 oder Start bei 6 | Höchstalarm |
+| 6 → 5 oder 6 → 4 | Rückgang auf Alarmstufe 5 bzw. Warnstufe 4 |
 | Anstieg in den Warnbereich | Warnung mit Verweis auf die externe Pegelanzeige |
 | Anstieg in den Alarmbereich | Alarm und Aufforderung, eine Pumpe in Betrieb zu nehmen |
 | Rückgang vom Alarm- in den Warnbereich | Information über den sinkenden Pegel |
@@ -40,8 +44,8 @@ Die derzeit vorgesehenen Übergänge sind:
 E-Mails werden mit der Bibliothek `ESP Mail Client` über SMTP versendet. Das
 Programm bereitet einen HTML- und einen Textinhalt vor; an die E-Mail wird im
 aktuellen Stand jedoch nur der HTML-Inhalt übergeben. Der Textinhalt wird für
-die WhatsApp-Nachricht verwendet. Im Testbetrieb kann die Betreffzeile mit
-einem Übungshinweis versehen werden.
+die WhatsApp-Nachricht verwendet. Der Betreff wird für jede Meldung neu erstellt.
+Der Zusatz „Übung“ gilt nur bei aktivem Testversand.
 
 Versandfehler werden über die serielle Diagnose ausgegeben. Der eigentliche
 Versand erfolgt in der Hauptschleife, nachdem die Alarmzustandsauswertung eine

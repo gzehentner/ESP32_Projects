@@ -100,13 +100,6 @@ int simTimeout = 0;     //  sim timeout of watchdog timer
 int time_steps = 0;
 
 // **************************************************************************************************
-// variables for manual pump control
-// **************************************************************************************************
-int manualPumpControl = 0;
-int manPump1Enabled = 0;
-int manPump2Enabled = 0;
-
-// **************************************************************************************************
 void handleNotFound()
 {
   // **************************************************************************************************
@@ -239,14 +232,10 @@ void handlePage()
   // display stat of the relais input signals
   // input signals are low active
   message += F("Level Alarm  very high: <span id='val_AHHH'>");
-  if (val_AHHH == 0)
-  {
-    message += F("active");
-  }
+  if (debugLevelSwitches)
+    message += simVal_AHHH == 0 ? F("aktiv (simuliert)") : F("inaktiv (simuliert)");
   else
-  {
-    message += F("--");
-  }
+    message += F("nicht verfügbar");
   message += F("</span><br>");
   message += F("Level Alarm   high: <span id='val_AHH'>");
   if (val_AHH == 0)
@@ -366,6 +355,7 @@ void handlePage()
   "<br>    / AL : grün  --> unterschritten"
   "<br>    / AL : grau  --> überschritten"
   "</p>");
+  message += F("<p>Simulation nur bei stillstehenden Pumpen wechseln. Ausgänge vorher und danach prüfen.</p>");
   if (debugLevelSwitches == 1) // simulation aktiv = rot
   {
     message += F("<p class='on_red'><a href='c.php?toggle=a' target='i' onclick='reloadPage()' >Debug</a></p>\n");
@@ -452,8 +442,18 @@ void handlePage()
                "<br>Pumpe 1 : grün  : eingeschaltet"
                "<br>Pumpe 2 : grün  : eingeschaltet"
                "</p>");
-  if (manualPumpControl == 1) // manueller Betrieb ein
+  const unsigned long remaining = manualRemaining();
+  if (remaining)
   {
+    message += F("<style>@keyframes warnTime{50%{opacity:.45}}#manualTime.urgent{color:red;animation:warnTime 1s infinite}</style>"
+                 "<p><strong id='manualTime'></strong><br>Danach Automatik. Pumpen können selbsttätig anlaufen!</p>"
+                 "<script>(()=>{const end=Date.now()+");
+    message += String(remaining);
+    message += F(",el=document.getElementById('manualTime');function tick(){"
+                 "const s=Math.max(0,Math.ceil((end-Date.now())/1000));"
+                 "el.className=s<=300?'urgent':'';"
+                 "el.textContent='Zurück zur Automatik in '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0');"
+                 "if(s)setTimeout(tick,500);else location.reload();}tick()})();</script>");
     message += F("<p class='on_green'><a href='c.php?toggle=20' target='i' onclick='reloadPage()' >Handbetrieb</a></p>\n");
   }
   else
@@ -874,6 +874,7 @@ void handleCommand()
       if (debugLevelSwitches == 1)
       { // toggle: if the pin was on - switch it of and vice versa
         debugLevelSwitches=0;
+        useLiveMail = 0;
       }
       else
       {
@@ -983,69 +984,10 @@ void handleCommand()
       }
     }
       
-        // ---------------------------------------------
-        // Handbetrieb
-        if (server.arg(0) == "20") 
-        {
-          Serial.println(F("Manual Operation"));
-          if (manualPumpControl==1)
-          { // toggle error generation
-            manualPumpControl = 0;
-            manPump1Enabled = 0;    // manual control only when manualPumpControl is enabled
-            manPump2Enabled = 0;
-            Serial.println("manualPumpControl off");
-          }
-          else
-          {
-            manualPumpControl = 1;
-            Serial.println("manualPumpControl on");
-          }
-        }
-        // ---------------------------------------------
-        // Pumpe 1 Handbetrieb
-        if (server.arg(0) == "21")
-        {
-          //Serial.println(F("Manual Pumpe 1"));
-          if (manualPumpControl == 0) 
-          {
-            manPump1Enabled = 0;
-          } 
-          else 
-          {
-
-            if (manPump1Enabled == 1)
-            { // toggle pump on / off
-              manPump1Enabled = 0;
-              Serial.println("Pumpe 1 aus");
-            } else {
-              manPump1Enabled = 1;
-              Serial.println("Pumpe 1 ein");
-            }
-          }
-        }
-        // ---------------------------------------------
-        // Pumpe 1 Handbetrieb
-        if (server.arg(0) == "22")
-        {
-          if (manualPumpControl == 0)
-          {
-            manPump2Enabled = 0;
-          }
-          else
-          {
-
-            if (manPump2Enabled == 1)
-            { // toggle pump on / off
-              manPump2Enabled = 0;
-              Serial.println("Pumpe 2 aus");
-            }
-            else
-            {
-              manPump2Enabled = 1;
-              Serial.println("Pumpe 2 ein");
-            }
-          }
-        }
+    const String command = server.arg(0);
+    if (command == "20") manualCommand(20);
+    else if (command == "21") manualCommand(21);
+    else if (command == "22") manualCommand(22);
   } // end of if argName(0) == toggle
   else if (server.argName(0) == "CMD" && server.arg(0) == "RESET") // Example how to reset the module. Just send ?CMD=RESET
   {

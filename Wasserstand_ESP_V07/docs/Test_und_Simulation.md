@@ -78,6 +78,18 @@ Die normale Sensormessung verwendet dann diesen simulierten Pegel anstelle des
 ADC-Ergebnisses. Dadurch durchläuft der Wert weiterhin die Mittelwertbildung,
 Alarmzustandsberechnung und Pumpenlogik.
 
+### Devboard-Test vom 02.01.2027 · AHH bei 160 cm (S04)
+
+Nach dem Rückgang auf 160 cm und vor dem Anstieg auf 200 cm wurde AHH gezielt kurz geschaltet. AH blieb dabei inaktiv und der simulierte Analogpegel konstant bei 160 cm.
+
+| Testschritt | Alarmstufe | Pumpe A (P1) | Pumpe B (P2) |
+|---|---|---|---|
+| Rückgang auf 160 cm, AHH aus | 3 | AUS | AUS |
+| AHH allein einschalten | 5 | EIN | AUS |
+| AHH wieder ausschalten | 3 | AUS | AUS |
+
+Dieser Test erklärt den kurzen Einschaltimpuls von Pumpe 1 im Diagramm bei 160 cm.
+
 ## Weitere Testfunktionen
 
 Über die Weboberfläche lassen sich außerdem folgende Funktionen beeinflussen:
@@ -197,8 +209,8 @@ Sie belegen keine Förderleistung.
 3. Sobald die erste Pumpe per USB als EIN gemeldet wird, **WLAN für 60 s
    ausschalten** anklicken. Die serielle Meldung `DEV: WiFi OFF` abwarten. Im Dev-Profil
    muss die zweite LED bei anhaltender Stufe 5 auch offline hinzukommen.
-   Die Timergrenze beträgt 11 Sekunden ab dem letzten Rücksetzen bei
-   ausgeschalteter A. Die erste LED kann wegen Versandverzögerungen
+   Im Dev-Profil liegt die Grenze bei zehn Sekunden ohne Rückgang des
+   gefilterten Pegels. Die erste LED kann wegen Versandverzögerungen
    später aufleuchten. Nur wenn das WLAN vor der zweiten LED ausfällt,
    belegt der Versuch die Zuschaltung im Offlinebetrieb.
 4. Die automatische Wiederverbindung abwarten und prüfen, dass Debug und beide Befehle erhalten

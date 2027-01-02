@@ -1,6 +1,9 @@
 #pragma once
 #include <cstdint>
 #include <cstdlib>
+#include <cmath>
+#define F(s) s
+int digitalRead(int pin);
 #include <ctime>
 #include <string>
 #include <sys/types.h>

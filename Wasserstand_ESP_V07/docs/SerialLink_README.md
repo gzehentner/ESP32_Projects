@@ -77,7 +77,7 @@ void setup() {
 
 ```cpp
 WaterLevelData data;
-data.level_mm = 1250;           // Wasserstand in mm
+data.level_cm = 125;           // Wasserstand in cm
 data.adc_value = 2048;          // ADC-Rohwert
 data.alarm_state = 2;           // Alarmzustand (0-6)
 data.timestamp = millis()/1000; // Zeitstempel
@@ -137,8 +137,8 @@ void loop() {
             memcpy(&wlData, msgData, sizeof(WaterLevelData));
             
             Serial.print("Water Level: ");
-            Serial.print(wlData.level_mm);
-            Serial.println(" mm");
+            Serial.print(wlData.level_cm);
+            Serial.println(" cm");
           }
           break;
           

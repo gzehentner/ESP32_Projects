@@ -2,6 +2,7 @@
 #include <waterlevel_defines.h>
 #include <waterlevel.h>
 #include <PumpHistory.h>
+#include <EvaluateSensor.h>
 #include <cstdio>
 #include <cstring>
 #include <climits>
@@ -10,12 +11,20 @@ static_assert(ULONG_MAX == 0xffffffffUL, "Use a 32-bit unsigned long as on ESP32
 static_assert(GPout_pump1 == 32 && GPout_pump2 == 33, "Check pump wiring");
 static_assert(opTimeToExchange == 20 && DAILY_PUMP_RUN_TIME == 5000, "Review thresholds");
 constexpr unsigned long unit = isLiveSystem ? 60000UL : 1000UL;
-constexpr unsigned long delayB = isLiveSystem ? 360000UL : 11000UL;
+constexpr unsigned long delayB = isLiveSystem ? 300000UL : 10000UL;
 static_assert(timeUnit_opTime == unit, "Unexpected counter unit");
 
 SilentSerial Serial;
 String currentDate, formattedTime;
-int alarmState;
+int alarmState, alarmStateOld, alarmStateLevel, alarmStateLevelOld;
+int alarmStateRelais, alarmStateRelaisOld, val_AHH, val_AH, val_AL;
+int simVal_AHHH, simVal_AHH, simVal_AH, simVal_AL;
+int debugLevelSwitches, useLiveMail;
+extern int manualPumpControl;
+bool executeSendMail;
+unsigned long millisNow, previousMillis;
+time_t epochTime;
+int digitalRead(int pin) { return pin == GPin_AHH ? 0 : 1; }
 static unsigned long clockMs;
 static int pins[2], writes, savedLink, calls;
 static const char* scenario;
@@ -81,7 +90,7 @@ void boundaries(int link, unsigned long base) {
     f.step(base+1, 5, 1);
     f.step(base+delayB-unit, 5, 1);
     f.step(base+delayB-1, 5, 1);
-    f.step(base+delayB, 5, 3);
+    f.step(base+delayB, 5, 1);
     f.step(base+delayB+1, 5, 3);
     f.step(base+delayB+2, 2, 0);
     scenario = "5 -> 6 -> 5 -> 4 -> 3";
@@ -107,17 +116,17 @@ void sequences() {
                 scenario=label;
                 Fixture f(link);
                 f.step(0,3,0); // reset the static timer in the real controller
-                unsigned long lastOff=0;
+                unsigned long started=0;
                 int state=0, digits=code;
                 for (int i=1;i<=5;++i) {
                     const int col=digits%5;
                     digits/=5;
                     unsigned long t=i*interval;
-                    const bool due=state==1 && t-lastOff>=delayB;
+                    if (!state && col==3) started=t;
+                    const bool due=state==1 && t-started>=delayB;
                     state=(col==3 && due) ? 3 : next[state==3 ? 2 : state][col];
                     f.step(t,col+2,state);
                     CHECK(f.status.linkPump==link);
-                    if (!state) lastOff=t;
                 }
                 ++paths;
             }
@@ -153,6 +162,7 @@ void overrides() {
         else if(bits&96) output(p,bits>>5,"Pumpentest");
         else output(p,bits&3);
     }
+    output(PumpControl{},0);
     scenario="daily test including pause, normal, high alarm and manual";
     for(int mode=0;mode<3;++mode) {
         Fixture f(0);
@@ -161,11 +171,13 @@ void overrides() {
         for(unsigned ms : {0U,5000U,5001U,10001U,10002U,15002U,15003U}) {
             clockMs=mode*20000UL+ms;
             alarmState=mode==1 ? 6 : 3;
-            checkPump(f.status,f.p,ms==0,DAILY_PUMP_RUN_TIME);
             controlPump(f.p);
+            checkPump(f.status,f.p,ms==0,DAILY_PUMP_RUN_TIME);
             selectPump(f.status,f.p);
             int test=ms<5001 ? 1 : (ms>=10002 && ms<15003 ? 2 : 0);
-            if(mode==2) output(f.p,2,"Hand");
+            if(mode) CHECK(!f.p.checkPump1 && !f.p.checkPump2);
+            if(mode==1) output(f.p,3);
+            else if(mode==2) output(f.p,2,"Hand");
             else if(test) output(f.p,test,"Pumpentest");
             else output(f.p,mode==1 ? 3 : 0);
         }
@@ -179,6 +191,7 @@ void checkActiveExchange() {
         writes=0;
         if(link) f.status.pump2_operationTime=lead;
         else f.status.pump1_operationTime=lead;
+        output(PumpControl{},0);
         // First tick consumes the previous measurement interval with both outputs off.
         clockMs+=unit+1;
         const int levels[]={3,5,target};
@@ -203,6 +216,7 @@ void checkActiveExchange() {
         Fixture f(link);
         writes=0;
         clockMs+=unit+1;
+        output(PumpControl{},0);
         for(int tick=-1;tick<=105;++tick) {
             alarmState=tick<0 ? 3 : tick==0 ? 5 : 4;
             controlPump(f.p);
@@ -219,12 +233,132 @@ void checkActiveExchange() {
     }
 }
 
+void regression() {
+    scenario="each falling sample resets the wait, rising does not";
+    Fixture f(0);
+    f.step(0,3,0);
+    f.step(1,5,1);
+    myValueFilteredAct=188;
+    f.step(3*unit,5,1);
+    myValueFilteredAct=187;
+    f.step(6*unit,5,1);
+    myValueFilteredAct=189;
+    f.step(6*unit+delayB-1,5,1);
+    f.step(6*unit+delayB,5,3);
+    scenario="daily trigger consumed even if pump stops in same minute";
+    f.p.pumpA_op=f.p.pumpB_op=0;
+    checkPump(f.status,f.p,1,5000);
+    CHECK(!f.p.checkPump1);
+    output(PumpControl{},0);
+    checkPump(f.status,f.p,0,5000);
+    CHECK(!f.p.checkPump1);
+    scenario="automatic demand cancels a running test";
+    checkPump(f.status,f.p,1,5000);
+    CHECK(f.p.checkPump1);
+    alarmState=6;
+    controlPump(f.p);
+    checkPump(f.status,f.p,0,5000);
+    CHECK(!f.p.checkPump1 && !f.p.checkPump2);
+    selectPump(f.status,f.p);
+    output(f.p,3);
+    scenario="restart at stage 4, then 5";
+    Fixture restart(0);
+    restart.step(0,4,0);
+    restart.step(1,5,1);
+    output(PumpControl{},0);
+    scenario="only physical commands count";
+    clockMs+=unit+1;
+    measureOperatingTime(f.status,f.p);
+    f.p.manualPumpControl=1;
+    f.p.manPump2Enabled=1;
+    output(f.p,2,"Hand");
+    clockMs+=unit+1;
+    measureOperatingTime(f.status,f.p);
+    CHECK(f.status.pump1_operationTime==0 && f.status.pump2_operationTime==1);
+}
+
+void manualTests() {
+    scenario="manual timeout, refresh and wraparound";
+    PumpControl p{};
+    const unsigned long limit=60UL*60000;
+    clockMs=ULONG_MAX-50;
+    manualCommand(20);
+    CHECK(manualRemaining()==limit);
+    for (int cmd : {21,22,21,22,21}) {
+        clockMs+=limit-1;
+        CHECK(manualRemaining()==1);
+        manualCommand(cmd);
+        CHECK(manualRemaining()==limit);
+    }
+    refreshManualControl(p);
+    CHECK(p.manualPumpControl && p.manPump1Enabled && !p.manPump2Enabled);
+    clockMs+=limit;
+    refreshManualControl(p);
+    CHECK(!p.manualPumpControl && !p.manPump1Enabled && !p.manPump2Enabled);
+    alarmState=6;
+    controlPump(p);
+    CHECK(p.pumpA_op && p.pumpB_op);
+    manualCommand(20);
+    manualCommand(22);
+    manualCommand(20);
+    refreshManualControl(p);
+    CHECK(!p.manualPumpControl && !p.manPump2Enabled);
+}
+
+void sensorTests() {
+    scenario="AHH alone and falling hysteresis";
+    SetAlarmState_from_relais();
+    CHECK(alarmStateRelais==5);
+    for (int level : {194,193,190,185,184,183}) {
+        alarmStateLevel=6;
+        myValueFilteredAct=level;
+        for(int i=0;i<2;++i) {
+            SetAlarmState_from_level();
+            CHECK(alarmStateLevel==(level>193 ? 6 : level>183 ? 5 : 4));
+        }
+    }
+    scenario="alarm transitions and exercise prefix";
+    auto change=[](int from,int to,bool online,bool send) {
+        alarmStateOld=from;
+        alarmState=to;
+        prepareSendMail(online);
+        CHECK(executeSendMail==send);
+    };
+    change(0,6,false,false);
+    change(6,5,false,false);
+    change(5,5,true,false);
+    change(0,6,false,false);
+    change(6,6,true,true);
+    CHECK(textMsg.find("automatisch")!=String::npos);
+    change(6,6,true,false);
+    change(6,5,true,true);
+    CHECK(textMsg.find("Alarmstufe 5")!=String::npos);
+    manualPumpControl=1;
+    for(int from : {0,3,4,5}) {
+        change(from,6,true,true);
+        CHECK(textMsg.find("Handbetrieb")!=String::npos);
+        CHECK(textMsg.find("automatisch")==String::npos);
+    }
+    change(6,4,true,true);
+    CHECK(textMsg.find("Warnstufe 4")!=String::npos);
+    useLiveMail=1;
+    change(3,4,true,true);
+    CHECK(subject.find("bung")!=String::npos);
+    change(4,2,true,false);
+    useLiveMail=0;
+    change(3,5,true,true);
+    CHECK(subject.find("bung")==String::npos);
+}
+
 int main() {
     std::printf("Profile: %s\n",isLiveSystem ? "Live" : "Dev");
     sequences();
     selection();
     overrides();
     checkActiveExchange();
+    regression();
+    manualTests();
+    sensorTests();
     std::printf("%d output checks passed\n",calls);
     return 0;
 }

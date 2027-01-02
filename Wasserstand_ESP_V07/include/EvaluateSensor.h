@@ -21,7 +21,7 @@
   void SetAlarmState_from_relais();
   void SetAlarmState_from_level();
   void calculateWorstCaseAlarmState();
-  void prepareSendMail ();
+  void prepareSendMail(bool online);
   void setPegelforSimulation();
 
 

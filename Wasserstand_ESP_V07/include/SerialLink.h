@@ -47,7 +47,7 @@ enum SerialLinkMessageType {
 
 // Struktur für Wasserstand-Daten
 struct WaterLevelData {
-  int16_t level_mm;             // Wasserstand in mm
+  int16_t level_cm;             // Wasserstand in cm
   int16_t adc_value;            // ADC-Rohwert
   uint8_t alarm_state;          // Alarmzustand (0-6)
   uint32_t timestamp;           // Zeitstempel (seconds since startup)
